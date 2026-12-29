@@ -1,6 +1,6 @@
 """Filesystem layer for PoE II Build Manager."""
 from pathlib import Path
-import hashlib, json, os, re, tempfile, time, zipfile
+import hashlib, json, os, re, shutil, tempfile, time, zipfile
 from datetime import datetime
 
 CLASSES = ["Mercenario", "Hechicera", "Guerrero", "Exploradora", "Monje", "Bruja", "Druida", "Cazadora", "Otros"]
@@ -303,6 +303,48 @@ class Manager:
             known.add(digest)
             self.save()
         return preserved
+    def reset_library(self, archive_external=False):
+        """Archive the library plus selected game copies; never delete originals without backup."""
+        game=self.game.resolve()
+        if game.name.casefold()!="buildplanner" or self.base.resolve() in game.parents or game in self.base.resolve().parents:
+            raise ValueError("Carpeta BuildPlanner no válida para restablecer.")
+        if linked(self.game) or linked(self.library):
+            raise ValueError("No se restablecen carpetas enlazadas.")
+        root=self.base/"Restablecimientos"
+        root.mkdir(exist_ok=True)
+        backup=self._unique(root,datetime.now().strftime("%Y%m%d-%H%M%S"))
+        backup.mkdir()
+        atomic_write(backup/"config.json",json.dumps(self.state,ensure_ascii=False,indent=2).encode())
+        game_backup=backup/"BuildPlanner";game_backup.mkdir()
+        manifest=self._manifest()
+        candidates=[p for p in self.game_builds() if archive_external or
+                    (p.name in manifest and self._matches(p.name,manifest[p.name]))]
+        # Verify all backups before removing any game files.
+        verified=[]
+        for source in candidates:
+            digest=fingerprint(source)
+            dest=game_backup/source.name
+            with source.open("rb") as src,dest.open("xb") as dst:
+                shutil.copyfileobj(src,dst)
+            if fingerprint(dest)!=digest or linked(source) or fingerprint(source)!=digest:
+                raise ValueError("El archivo cambió durante el respaldo: "+source.name)
+            verified.append((source,dest,digest))
+        # Move the library without discarding it. Remains recoverable even if a game file is locked.
+        self.library.rename(backup/"Biblioteca")
+        self.library.mkdir()
+        removed=[]
+        for source,dest,digest in verified:
+            if not linked(source) and source.is_file() and fingerprint(source)==digest and fingerprint(dest)==digest:
+                source.unlink()
+                manifest.pop(source.name,None)
+                self.save()
+                removed.append(source.name)
+        # Clear only current-path records whose copies are gone.
+        for name in list(manifest):
+            if not (self.game/clean_name(name)).exists():manifest.pop(name)
+        self.save()
+        return backup,removed
+
     def backup(self,destination):
         dest=Path(destination)
         if dest.exists(): raise ValueError("La copia ya existe.")

@@ -1,8 +1,8 @@
-# PoE II Build Manager · 1.1.1
+# PoE II Build Manager · 1.1.2
 
 Gestor de escritorio independiente para organizar y activar archivos `.build` de Path of Exile 2.
 
-## Novedades de la versión 1.1.1
+## Novedades de la versión 1.1.2
 
 - Biblioteca vacía al instalar; un botón Crear build y nombres personalizados.
 - Renombrado y eliminación de builds, conservando las subcarpetas de instalaciones anteriores.
@@ -12,6 +12,10 @@ Gestor de escritorio independiente para organizar y activar archivos `.build` de
 - Evita crear duplicados al activar builds; conserva los archivos externos.
 - Indicadores de builds activas y externas; botón Actualizar.
 - Compatibilidad con la biblioteca y configuración de la versión 1.0.
+
+## Actualizar sin ZIP
+
+Guarda `Actualizar.cmd` junto a la aplicación. Ciérrala y ejecuta el script para descargar el código de la rama develop, probarlo y regenerar el EXE. Necesitas Git for Windows, Python, Internet y acceso al repositorio privado AaronML04. No se toca la biblioteca. Ejecuta `Restablecer.cmd` para vaciar la biblioteca con respaldo; permite retirar los .build externos del juego tras confirmación.
 
 ## Uso en Windows
 

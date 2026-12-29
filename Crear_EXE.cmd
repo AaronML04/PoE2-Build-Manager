@@ -17,13 +17,13 @@ if errorlevel 1 goto fail
 echo.
 echo EXE creado correctamente: PoE2BuildManager.exe
 echo Puedes abrirlo sin instalar Python en otro PC Windows compatible.
-pause
+if /I not "%~1"=="/quiet" pause
 exit /b 0
 :missing
 echo Instala Python 3 con Tkinter desde https://www.python.org/downloads/windows/
-pause
+if /I not "%~1"=="/quiet" pause
 exit /b 1
 :fail
 echo No se pudo crear el ejecutable. Revisa los errores anteriores.
-pause
+if /I not "%~1"=="/quiet" pause
 exit /b 1

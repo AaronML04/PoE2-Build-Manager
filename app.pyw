@@ -16,7 +16,7 @@ class App(tk.Tk):
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PoE2.BuildManager.Desktop")
             except (OSError, AttributeError):
                 pass
-        self.title("PoE II · Build Manager 1.1.1")
+        self.title("PoE II · Build Manager 1.1.2")
         icon_path = Path(__file__).resolve().with_name("app.ico")
         if icon_path.exists():
             try:
@@ -53,7 +53,7 @@ class App(tk.Tk):
     def render(self):
         header=tk.Frame(self,bg=BG,padx=26,pady=20); header.pack(fill="x")
         title=tk.Frame(header,bg=BG);title.pack(side="left")
-        self.label(title,"POE II  ·  V1.1.1",12,GOLD,bold=True).pack(anchor="w")
+        self.label(title,"POE II  ·  V1.1.2",12,GOLD,bold=True).pack(anchor="w")
         self.label(title,"Build Manager",25,bold=True).pack(anchor="w")
         self.button(header,"Configuración",self.settings).pack(side="right",padx=(8,0))
         self.button(header,"Copia de seguridad",self.backup).pack(side="right")

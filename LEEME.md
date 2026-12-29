@@ -1,4 +1,4 @@
-# PoE II Build Manager · 1.1.1
+# PoE II Build Manager · 1.1.2
 
 Gestor de escritorio independiente para las guías locales de Path of Exile 2. No modifica el juego ni necesita acceso a tu cuenta.
 
@@ -14,7 +14,13 @@ Gestor de escritorio independiente para las guías locales de Path of Exile 2. N
 
 Ejecuta `Crear_EXE.cmd` en Windows. Requiere Python e Internet la primera vez para instalar PyInstaller en un entorno virtual local. Al acabar, tendrás `PoE2BuildManager.exe` en la misma carpeta. El EXE resultante no necesita Python ni Internet para las funciones del gestor. Windows puede mostrar una advertencia de SmartScreen porque no hay firma digital.
 
-## Novedades V1.1.1 y actualización
+## Actualización de un clic y restablecimiento
+
+`Actualizar.cmd` obtiene la rama develop del repositorio privado, ejecuta las pruebas y genera el nuevo EXE. Requiere Git, Python, Internet y autenticación con la cuenta autorizada. Mantén el gestor cerrado.
+
+`Restablecer.cmd` vacía la biblioteca tras confirmar y guarda un respaldo recuperable en `%LOCALAPPDATA%\PoE2BuildManager\Restablecimientos`. También permite respaldar y retirar todos los .build externos de la carpeta BuildPlanner configurada. No modifica otro tipo de archivos ni la instalación de PoE 2. Cierra el gestor y el juego antes.
+
+## Novedades V1.1.2 y actualización
 
 Cierra la versión 1.0. Descarga el código desde la rama develop de GitHub, extrae el ZIP en una carpeta nueva y prueba con `python app.pyw`. Si funciona, genera un EXE nuevo con `Crear_EXE.cmd`. La aplicación reutiliza la misma biblioteca y configuración. La actualización quita solo las categorías predeterminadas vacías de versiones anteriores. Las builds con datos, las categorías personalizadas y las subcarpetas existentes se conservan. Una instalación nueva empieza vacía.
 
@@ -49,4 +55,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.1.1 de desarrollo: lógica verificada mediante 23 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.1.2 de desarrollo: lógica verificada mediante 26 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
