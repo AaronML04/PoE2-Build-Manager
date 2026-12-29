@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.buildenv/
+.venv/
+build/
+dist/
+*.exe
+*.spec
+*.build
+config.json
+Biblioteca/
+Papelera/
