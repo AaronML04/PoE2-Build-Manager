@@ -98,6 +98,170 @@ def build_levels(data):
                 if isinstance(entry,dict):collect(build_entries(entry,"support_skills"))
     return sorted(points)
 
+# V2.0 build analysis; the game files are never rewritten.
+def valid_interval(value):
+    return value is None or (type(value) is int and 0<=value<=100) or (
+        isinstance(value,list) and len(value)==2 and all(type(x) is int and 0<=x<=100 for x in value) and value[0]<=value[1])
+
+def inspect_data(data):
+    issues=[]
+    if not isinstance(data,dict) or not isinstance(data.get("name"),str) or not data["name"].strip():
+        return ["Falta un nombre válido / Missing valid name."]
+    if type(data.get("version")) is int and data["version"]!=1:issues.append("Versión de formato no reconocida / Unknown format version.")
+    def inspect(entries,category,field="id"):
+        if not isinstance(entries,list):issues.append(category+": no es una lista / not a list.");return
+        for i,entry in enumerate(entries):
+            if len(issues)>=50:return
+            if isinstance(entry,str) and entry.strip() and field=="id":continue
+            if not isinstance(entry,dict) or not isinstance(entry.get(field),str) or not entry[field].strip():
+                issues.append(f"{category} #{i+1}: identificador no válido / invalid identifier.");continue
+            if not valid_interval(entry.get("level_interval")):issues.append(f"{category} #{i+1}: intervalo no reconocido / unknown interval.")
+            if category=="skills" and "support_skills" in entry:inspect(entry["support_skills"],"supports")
+    for key in ("skills","passives","inventory_slots"):
+        if key in data:inspect(data[key],key,"inventory_id" if key=="inventory_slots" else "id")
+    return issues
+
+def level_matches(interval,level):
+    if not valid_interval(interval) or interval is None:return True
+    if isinstance(interval,list):return interval[0]<=level<=interval[1]
+    return level==interval
+
+def level_text(interval):
+    if type(interval) is int:return str(interval)
+    if isinstance(interval,list) and valid_interval(interval):return f"{interval[0]}–{interval[1]}"
+    return "—"
+
+def natural_key(name):
+    return tuple((1,int(p)) if p.isdigit() else (0,p) for p in re.split(r"(\d+)",search_key(name)))
+
+def variant_key(filename,data=None):
+    """Explicit act labels, levels, then named endgame variants; no guessed act boundaries."""
+    text=search_key(Path(filename).stem+" "+(data.get("name","") if isinstance(data,dict) and isinstance(data.get("name"),str) else ""))
+    act=re.search(r"\b(?:act|acto)\s*[-:]?\s*(\d{1,2})\b",text)
+    level=re.search(r"\b(?:level|lvl|nivel)\s*[-:]?\s*(\d{1,3})\b",text)
+    if not level:level=re.match(r"^\s*(\d{1,3})(?:\s|[-_])",text)
+    if act:return (0,int(act[1]),natural_key(filename))
+    if level and 1<=int(level[1])<=100:return (1,int(level[1]),natural_key(filename))
+    if re.search(r"\b(?:endgame|end game|final de juego|mapping|mapas)\b",text):return (2,0,natural_key(filename))
+    return (3,0,natural_key(filename))
+
+def objective_entries(data,level=None,include_passives=False):
+    """IDs and notes from the original guide, with stable task IDs."""
+    result=[];seen=set()
+    def entry_value(entry,field):
+        if isinstance(entry,str) and field=="id":return {"id":entry}
+        return entry if isinstance(entry,dict) else {}
+    def add(category,entry,parent="",field="id"):
+        item=entry_value(entry,field);ident=item.get(field)
+        if not isinstance(ident,str) or not ident.strip():return
+        interval=item.get("level_interval")
+        if level is not None and not level_matches(interval,level):return
+        unique=item.get("unique_name","") if category=="gear" else ""
+        unique=unique if isinstance(unique,str) else ""
+        note=item.get("additional_text","");note=note if isinstance(note,str) else ""
+        slots=[item.get("slot_x",0),item.get("slot_y",0)] if category=="gear" else [0,0]
+        safe_slots=[x if type(x) is int else 0 for x in slots]
+        # Include the parent skill, gear position and interval so variants are not conflated.
+        identity=[category,ident,parent,interval if valid_interval(interval) else None,safe_slots,unique]
+        key=hashlib.sha256(json.dumps(identity,ensure_ascii=True,sort_keys=True).encode()).hexdigest()
+        if key in seen:return
+        seen.add(key)
+        name=re.sub(r"^(?:SkillGem|SupportGem)","",ident.rsplit("/",1)[-1])
+        name=re.sub(r"(?<=[a-z])(?=[A-Z])"," ",name)
+        if unique:name+=" · "+unique
+        result.append({"key":key,"category":category,"id":ident,"parent":parent,"title":name[:350],
+                       "interval":interval if valid_interval(interval) else None,"note":note[:3000]})
+    for skill in build_entries(data,"skills")[:600]:
+        item=entry_value(skill,"id")
+        if level is not None and not level_matches(item.get("level_interval"),level):continue
+        add("skills",skill)
+        parent=item.get("id","")
+        if isinstance(parent,str):
+            for support in build_entries(item,"support_skills")[:40]:add("supports",support,parent)
+    for slot in build_entries(data,"inventory_slots")[:600]:add("gear",slot,field="inventory_id")
+    if include_passives:
+        for passive in build_entries(data,"passives")[:2000]:add("passives",passive)
+    return result
+
+def compare_variants(a,b):
+    def keyed(data):
+        return {x["key"]:x for x in objective_entries(data,include_passives=True)}
+    left,right=keyed(a),keyed(b)
+    return {category:{"added":[v for k,v in right.items() if k not in left and v["category"]==category],
+                      "removed":[v for k,v in left.items() if k not in right and v["category"]==category],
+                      "changed":[v for k,v in right.items() if k in left and v["category"]==category and v["note"]!=left[k]["note"]],
+                      "before":sum(v["category"]==category for v in left.values()),
+                      "after":sum(v["category"]==category for v in right.values())}
+            for category in ("skills","supports","gear","passives")}
+
+GUIDE_SITES={"mobalytics":"https://mobalytics.gg/poe-2/builds","maxroll":"https://maxroll.gg/poe2/build-guides","poe":"https://pathofexile2.com/my-account/builds","pob":"https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases"}
+def guide_search_url(provider,query):
+    from urllib.parse import urlencode
+    if provider not in GUIDE_SITES:raise ValueError("Unknown provider.")
+    if not query.strip() or provider in ("poe","pob"):return GUIDE_SITES[provider]
+    host="mobalytics.gg/poe-2" if provider=="mobalytics" else "maxroll.gg/poe2"
+    return "https://www.google.com/search?"+urlencode({"q":"site:"+host+" "+query.strip()[:200]})
+
+def direct_download_name(url):
+    from urllib.parse import unquote
+    if not safe_guide_url(url) or urlsplit(url).scheme.lower()!="https":return ""
+    try:
+        name=clean_name(unquote(urlsplit(url).path.rsplit("/",1)[-1]))
+        return name if Path(name).suffix.lower() in (".build",".zip") else ""
+    except ValueError:return ""
+
+def download_guide_file(url):
+    """User-initiated HTTPS direct file, with bounded bytes and no cookies,
+    auth, scraping or unverified provider-specific endpoints."""
+    import urllib.request,ipaddress,socket,io
+    name=direct_download_name(url)
+    if not name:raise ValueError("Usa un enlace HTTPS directo .build o .zip.")
+    def public_url(value):
+        if not safe_guide_url(value) or urlsplit(value).scheme.lower()!="https":raise ValueError("Insecure download URL.")
+        host=urlsplit(value).hostname
+        if host=="localhost" or host.endswith((".local",".internal",".localhost")):raise ValueError("Local download not allowed.")
+        addrs=socket.getaddrinfo(host,urlsplit(value).port or 443,type=socket.SOCK_STREAM)
+        if not addrs or any(not ipaddress.ip_address(a[4][0]).is_global for a in addrs):raise ValueError("Private address not allowed.")
+    class PublicRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,req,fp,code,msg,headers,newurl):
+            public_url(newurl)
+            return super().redirect_request(req,fp,code,msg,headers,newurl)
+    public_url(url)
+    limit=MAX_FILE if name.lower().endswith(".build") else MAX_TOTAL
+    opener=urllib.request.build_opener(PublicRedirect())
+    req=urllib.request.Request(url,headers={"User-Agent":"PoE2BuildManager/2.0","Accept":"application/octet-stream, application/json, application/zip"})
+    with opener.open(req,timeout=25) as response:
+        length=response.headers.get("Content-Length")
+        if length and length.isdigit() and int(length)>limit:raise ValueError("Download too large.")
+        raw=response.read(limit+1)
+    if len(raw)>limit:raise ValueError("Download too large.")
+    if name.lower().endswith(".build"):
+        try:data=json.loads(raw.decode("utf-8-sig"))
+        except (ValueError,RecursionError) as exc:raise ValueError("El enlace no devuelve un archivo .build.") from exc
+        if not isinstance(data,dict) or not isinstance(data.get("name"),str) or not data["name"].strip():raise ValueError("El enlace no devuelve una build.")
+    elif not zipfile.is_zipfile(io.BytesIO(raw)):raise ValueError("El enlace no devuelve un ZIP.")
+    return name,raw,hashlib.sha256(raw).hexdigest()
+
+def normalized_integration(raw):
+    raw=raw if isinstance(raw,dict) else {}
+    def string(key,limit):
+        value=raw.get(key,"");return value[:limit] if isinstance(value,str) else ""
+    remote=string("remote",4096);digest=string("remote_hash",64)
+    return {"pob":string("pob",250000),"patch":string("patch",50),
+            "reviewed":string("reviewed",40),"remote":remote if direct_download_name(remote) else "",
+            "remote_hash":digest if re.fullmatch(r"[a-f0-9]{64}",digest) else ""}
+
+def normalized_assistant(raw):
+    raw=raw if isinstance(raw,dict) else {}
+    level=raw.get("level",1)
+    variants=raw.get("checked",{})
+    checks={}
+    if isinstance(variants,dict):
+        for filehash,values in list(variants.items())[:500]:
+            if isinstance(filehash,str) and re.fullmatch(r"[a-f0-9]{64}",filehash) and isinstance(values,list):
+                checks[filehash]=list(dict.fromkeys(v for v in values[:4000] if isinstance(v,str) and re.fullmatch(r"[a-f0-9]{64}",v)))
+    return {"level":level if type(level) is int and 1<=level<=100 else 1,"checked":checks}
+
 def fingerprint(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -163,7 +327,8 @@ class Manager:
                 old=self.library/name
                 if old.is_dir() and not linked(old) and not any(old.iterdir()):
                     old.rmdir()
-        self.state["schema"] = 5
+        self.state["schema"] = 6
+        self._analysis_cache={}
         self.last_duplicates = []
         self.last_activation_skipped = []
         self.save()
@@ -238,11 +403,11 @@ class Manager:
         self.state["recent_groups"]=dict(sorted(recent.items(),key=lambda x:-x[1])[:30])
         self.save()
 
-    def filtered_groups(self,query="",favorites_only=False,sort="name"):
+    def filtered_groups(self,query="",favorites_only=False,sort="name",archived_only=False):
         groups=self.groups()
         favorites=self.favorites() if favorites_only else set()
         q=search_key(query.strip())
-        matched={g for g in groups if q in search_key(g+" "+" ".join(self.profile(g)["tags"])) and (not favorites_only or g in favorites)}
+        matched={g for g in groups if self.is_archived(g)==archived_only and q in search_key(g+" "+" ".join(self.profile(g)["tags"])+" "+self.profile(g)["guide"]) and (not favorites_only or g in favorites)}
         visible=set(matched)
         for group in matched:
             parts=group.split("/")
@@ -304,6 +469,9 @@ class Manager:
         self.state["build_metadata"]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:v for g,v in profiles.items()}
         history=self.state.get("recent_groups",{})
         self.state["recent_groups"]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:t for g,t in history.items()}
+        for table in ("assistant","integrations"):
+            self.state[table]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:v for g,v in self.state.get(table,{}).items()}
+        self.state["archived_groups"]=[new+g[len(group):] if g==group or g.startswith(group+"/") else g for g in self.state.get("archived_groups",[])]
         self._update_records(group,new)
         return new
     def remove_group(self,group):
@@ -315,6 +483,9 @@ class Manager:
         self.state["favorites"]=[g for g in self.state.get("favorites",[]) if g!=group and not g.startswith(group+"/")]
         self.state["build_metadata"]={g:v for g,v in self.state.get("build_metadata",{}).items() if g!=group and not g.startswith(group+"/")}
         self.state["recent_groups"]={g:t for g,t in self.state.get("recent_groups",{}).items() if g!=group and not g.startswith(group+"/")}
+        for table in ("assistant","integrations"):
+            self.state[table]={g:v for g,v in self.state.get(table,{}).items() if g!=group and not g.startswith(group+"/")}
+        self.state["archived_groups"]=[g for g in self.state.get("archived_groups",[]) if g!=group and not g.startswith(group+"/")]
         self.save()
         # Active copies remain until deactivation; the original is recoverable.
         return dest
@@ -334,6 +505,11 @@ class Manager:
             raise ValueError("El destino ya contiene una build idéntica.")
         dest=self._unique(folder,source.name)
         source.rename(dest)
+        old_state=self.assistant_state(group);new_state=self.assistant_state(target)
+        if digest in old_state["checked"]:
+            new_state["checked"][digest]=old_state["checked"].pop(digest)
+            self.state.setdefault("assistant",{})[group]=old_state
+            self.state["assistant"][target]=new_state
         self._update_records(group,target,name,dest.name)
         return dest
     def library_duplicates(self,group,name):
@@ -521,6 +697,7 @@ class Manager:
         self.state["favorites"]=[]
         self.state["build_metadata"]={}
         self.state["recent_groups"]={}
+        self.state["assistant"]={};self.state["integrations"]={};self.state["archived_groups"]=[]
         self.save()
         removed=[]
         for source,dest,digest in verified:
@@ -580,11 +757,136 @@ class Manager:
                 except OSError:pass
         return removed,size
 
+    def is_archived(self,group):
+        return any(group==g or group.startswith(g+"/") for g in self.state.get("archived_groups",[]))
+
+    def archive_group(self,group,archive=True):
+        self.group_path(group)
+        archived=set(self.state.get("archived_groups",[]))
+        if archive:archived.add(group)
+        else:archived={g for g in archived if g!=group and not group.startswith(g+"/")}
+        self.state["archived_groups"]=sorted(archived);self.save()
+
+    def analysis(self,group,name):
+        path=self.build(group,name);stat=path.stat()
+        key=(str(path),stat.st_size,stat.st_mtime_ns)
+        if key not in self._analysis_cache:
+            if len(self._analysis_cache)>64:self._analysis_cache.clear()
+            try:data=read_build(path);issues=inspect_data(data)
+            except (OSError,ValueError) as exc:data={};issues=[str(exc)]
+            self._analysis_cache[key]=(data,issues)
+        return self._analysis_cache[key]
+
+    def sorted_builds(self,group,sort="progression"):
+        files=self.builds(group)
+        if sort=="progression":
+            files.sort(key=lambda p:variant_key(p.name,self.analysis(group,p.name)[0]))
+        return files
+
+    def integration(self,group):
+        self.group_path(group)
+        return normalized_integration(self.state.get("integrations",{}).get(group,{}))
+
+    def save_integration(self,group,**changes):
+        previous=self.integration(group);previous.update(changes)
+        value=normalized_integration(previous)
+        self.state.setdefault("integrations",{})[group]=value;self.save()
+        return value
+
+    def assistant_state(self,group):
+        self.group_path(group)
+        return normalized_assistant(self.state.get("assistant",{}).get(group,{}))
+
+    def set_assistant_level(self,group,level):
+        state=self.assistant_state(group);state["level"]=max(1,min(100,int(level)))
+        self.state.setdefault("assistant",{})[group]=state;self.save()
+
+    def goals(self,group,name,level=None):
+        data,issues=self.analysis(group,name)
+        if not data:return [],issues
+        digest=fingerprint(self.build(group,name))
+        checked=set(self.assistant_state(group)["checked"].get(digest,[]))
+        return [dict(goal,done=goal["key"] in checked) for goal in objective_entries(data,level)],issues
+
+    def toggle_goal(self,group,name,key):
+        goals,_=self.goals(group,name)
+        if key not in {g["key"] for g in goals}:raise ValueError("Objetivo no válido.")
+        digest=fingerprint(self.build(group,name));state=self.assistant_state(group)
+        checked=set(state["checked"].get(digest,[]))
+        if key in checked:checked.remove(key)
+        else:checked.add(key)
+        state["checked"][digest]=sorted(checked)
+        self.state.setdefault("assistant",{})[group]=state;self.save()
+
+    def export_profile(self,group,destination):
+        self.group_path(group)
+        files=self.builds(group)
+        if len(files)>500 or sum(p.stat().st_size for p in files)>MAX_TOTAL or any(p.stat().st_size>MAX_FILE for p in files):raise ValueError("Perfil demasiado grande.")
+        manifest={"format":"poe2-build-manager-profile","version":1,"name":group.rsplit("/",1)[-1],
+                  "profile":self.profile(group),"assistant":self.assistant_state(group),"integration":self.integration(group),
+                  "favorite":group in self.favorites()}
+        raw=json.dumps(manifest,ensure_ascii=False).encode("utf-8")
+        if len(raw)>4*1024*1024:raise ValueError("Perfil demasiado grande.")
+        dest=Path(destination)
+        with zipfile.ZipFile(dest,"x",zipfile.ZIP_DEFLATED) as z:
+            z.writestr("_poe2_profile.json",raw)
+            for p in files:z.write(p,"files/"+p.name)
+        return dest
+
+    def import_profile(self,source):
+        with zipfile.ZipFile(source) as z:
+            entries=z.infolist()
+            if len(entries)>501 or sum(i.file_size for i in entries)>MAX_TOTAL+4*1024*1024:raise ValueError("Perfil demasiado grande.")
+            metadata=[i for i in entries if i.filename=="_poe2_profile.json"]
+            if len(metadata)!=1 or metadata[0].file_size>4*1024*1024:raise ValueError("No es un perfil exportado por el gestor.")
+            manifest=json.loads(z.read(metadata[0]).decode("utf-8"))
+            if not isinstance(manifest,dict) or manifest.get("format")!="poe2-build-manager-profile" or manifest.get("version")!=1:raise ValueError("Perfil incompatible.")
+            if not isinstance(manifest.get("name"),str):raise ValueError("Nombre de perfil no válido.")
+            name=clean_name(manifest["name"]);raw=manifest.get("profile",{})
+            if not isinstance(raw,dict):raise ValueError("Perfil no válido.")
+            def strval(k,default=""):
+                v=raw.get(k,default);return v if isinstance(v,str) else default
+            tags=raw.get("tags",[]);tags=[t for t in tags[:30] if isinstance(t,str)] if isinstance(tags,list) else []
+            progress=raw.get("progress",[]);progress=progress if isinstance(progress,list) else []
+            icon=strval("icon","auto");icon=icon if icon in PROFILE_ICONS else "auto"
+            cover=validate_cover(strval("cover"))
+            existing={p.name.casefold() for p in self.library.iterdir()};group=name;count=2
+            while group.casefold() in existing:group=f"{name} ({count})";count+=1
+            seen=set();total=0
+            with tempfile.TemporaryDirectory(prefix="ProfileImport-",dir=self.base) as tmp:
+                stage=Path(tmp)/"build";stage.mkdir()
+                hashes=set()
+                for entry in entries:
+                    if entry.filename=="_poe2_profile.json":continue
+                    parts=entry.filename.split("/")
+                    if len(parts)!=2 or parts[0]!="files" or entry.is_dir() or entry.file_size>MAX_FILE:raise ValueError("Entrada de perfil no válida.")
+                    filename=clean_name(parts[1])
+                    if Path(filename).suffix.lower()!=".build" or filename.casefold() in seen:raise ValueError("Archivo de perfil no válido.")
+                    seen.add(filename.casefold());total+=entry.file_size
+                    if total>MAX_TOTAL:raise ValueError("Perfil demasiado grande.")
+                    data=z.read(entry);(stage/filename).write_bytes(data);hashes.add(hashlib.sha256(data).hexdigest())
+                assistant=normalized_assistant(manifest.get("assistant",{}))
+                assistant["checked"]={k:v for k,v in assistant["checked"].items() if k in hashes}
+                integration=normalized_integration(manifest.get("integration",{}))
+                target=self.library/group
+                if target.exists():raise ValueError("Ya existe esa build.")
+                before=json.dumps(self.state)
+                stage.rename(target)
+                try:
+                    self.state.setdefault("assistant",{})[group]=assistant
+                    self.state.setdefault("integrations",{})[group]=integration
+                    if manifest.get("favorite") is True:self.state.setdefault("favorites",[]).append(group)
+                    self.save_profile(group,strval("notes"),safe_guide_url(strval("guide")),tags,icon,progress,cover)
+                except Exception:
+                    self.state=json.loads(before);shutil.rmtree(target,ignore_errors=True)
+                    raise
+        return group
+
     def backup(self,destination):
         dest=Path(destination)
         if dest.exists(): raise ValueError("La copia ya existe.")
         with zipfile.ZipFile(dest,"x",zipfile.ZIP_DEFLATED) as z:
-            z.writestr("_manager_metadata.json",json.dumps({"build_metadata":self.state.get("build_metadata",{}),"favorites":self.state.get("favorites",[]),"recent_groups":self.state.get("recent_groups",{})},ensure_ascii=False,indent=2))
+            z.writestr("_manager_metadata.json",json.dumps({"build_metadata":self.state.get("build_metadata",{}),"favorites":self.state.get("favorites",[]),"recent_groups":self.state.get("recent_groups",{}),"assistant":self.state.get("assistant",{}),"integrations":self.state.get("integrations",{}),"archived_groups":self.state.get("archived_groups",[])},ensure_ascii=False,indent=2))
             for group in self.groups():
                 for p in self.builds(group):
                     z.write(p, f"{group}/{p.name}")
@@ -883,7 +1185,20 @@ def run_uninstall(target,base,pid):
     if Path(base).resolve()!=expected.resolve() or linked(expected):
         raise ValueError("Unexpected app data folder.")
     wait_for_parent(pid)
+    target=Path(target)
+    native=None
+    marker=target/".installed-by-setup"
+    if marker.is_file() and not linked(marker):
+        try:
+            if marker.read_text("ascii").strip()=="PoE2BuildManager":
+                candidates=[p for p in target.glob("unins*.exe") if not linked(p) and p.with_suffix(".dat").is_file() and not linked(p.with_suffix(".dat"))]
+                if len(candidates)==1:native=candidates[0]
+        except (OSError,UnicodeError):pass
     removed,preserved,errors=uninstall_app(target,base)
+    if native and not Path(base).exists() and not errors:
+        import subprocess
+        try:subprocess.run([str(native),"/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART"],cwd=target.parent,check=True,timeout=90,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except (OSError,subprocess.SubprocessError) as exc:errors.append(str(exc))
     if errors:
         print("Desinstalacion incompleta / Uninstall incomplete:")
         for error in errors:print(error)
@@ -1106,6 +1421,76 @@ def visual_update(target,revision,pid,language,theme,ready):
     Path(ready).write_text("ready",encoding="ascii")
     threading.Thread(target=worker,daemon=True).start();root.after(100,poll);root.mainloop()
 
+APP_VERSION="2.0"
+def find_iscc():
+    found=shutil.which("ISCC.exe") or shutil.which("iscc")
+    if found:return found
+    for variable in ("ProgramFiles(x86)","ProgramFiles","LOCALAPPDATA"):
+        base=os.environ.get(variable)
+        if base:
+            for path in (Path(base)/"Inno Setup 6"/"ISCC.exe",Path(base)/"Programs"/"Inno Setup 6"/"ISCC.exe"):
+                if path.is_file():return str(path)
+    return ""
+
+def installer_script(files,version=APP_VERSION):
+    """Inno Setup per-user wizard, app-only native uninstall, no admin."""
+    if not re.fullmatch(r"\d+(?:\.\d+){1,2}",version):raise ValueError("Invalid installer version.")
+    allowed=set(UPDATE_FILES)|{".installed-revision",".installed-by-setup"}
+    if any(n not in allowed for n in files):raise ValueError("Unexpected installer file.")
+    header=fr'''[Setup]
+AppId=PoE2BuildManager.AaronML04
+AppName=PoE II Build Manager
+AppVersion={version}
+AppPublisher=AaronML04
+DefaultDirName={{localappdata}}\Programs\PoE2BuildManager
+DefaultGroupName=PoE II Build Manager
+PrivilegesRequired=lowest
+WizardStyle=modern
+SetupIconFile=app.ico
+UninstallDisplayIcon={{app}}\PoE2BuildManager.exe
+OutputBaseFilename=PoE2BuildManager-Setup-{version}
+Compression=lzma2
+SolidCompression=yes
+DisableProgramGroupPage=yes
+CloseApplications=yes
+RestartApplications=no
+[Languages]
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+[Tasks]
+Name: "desktopicon"; Description: "Desktop shortcut / Acceso directo en escritorio"; Flags: unchecked
+[Files]
+'''
+    lines=[f'Source: "{n}"; DestDir: "{{app}}"; Flags: ignoreversion' for n in files]
+    return header+"\n".join(lines)+r'''
+[Icons]
+Name: "{autoprograms}\PoE II Build Manager"; Filename: "{app}\PoE2BuildManager.exe"
+Name: "{autodesktop}\PoE II Build Manager"; Filename: "{app}\PoE2BuildManager.exe"; Tasks: desktopicon
+[Run]
+Filename: "{app}\PoE2BuildManager.exe"; Description: "Open Build Manager / Abrir Build Manager"; Flags: nowait postinstall skipifsilent
+'''
+
+def build_installer(target,output,compiler=None,log=None):
+    """Compile the actual EXE plus its update sources into an installer."""
+    import subprocess
+    target,output=Path(target).resolve(),Path(output).resolve()
+    compiler=compiler or find_iscc()
+    if not compiler:raise OSError("Inno Setup 6 (ISCC.exe) no está instalado.")
+    if not all((target/n).is_file() and not linked(target/n) for n in UPDATE_FILES):raise ValueError("No se encontró la instalación completa.")
+    output.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="PoE2Installer-") as tmp:
+        stage=Path(tmp);files=list(UPDATE_FILES)
+        for n in files:shutil.copy2(target/n,stage/n)
+        revision=installed_revision(target)
+        if revision:
+            (stage/".installed-revision").write_text(revision+"\n",encoding="ascii");files.append(".installed-revision")
+        (stage/".installed-by-setup").write_text("PoE2BuildManager",encoding="ascii");files.append(".installed-by-setup")
+        spec=stage/"Setup.iss";spec.write_text(installer_script(files),encoding="utf-8-sig")
+        update_command([str(compiler),"/Q",f"/O{output}",str(spec)],180,cwd=stage,log=log)
+    result=output/f"PoE2BuildManager-Setup-{APP_VERSION}.exe"
+    if not result.is_file():raise OSError("No se creó el instalador.")
+    return result
+
 if __name__=="__main__":
     import sys
     if len(sys.argv)==5 and sys.argv[1]=="--update":
@@ -1126,6 +1511,8 @@ if __name__=="__main__":
         try:input("Pulsa Enter para cerrar / Press Enter to close...")
         except EOFError:pass
         sys.exit(0 if success else 1)
+    elif len(sys.argv)==4 and sys.argv[1]=="--build-installer":
+        print(build_installer(sys.argv[2],sys.argv[3]))
     elif len(sys.argv)==4 and sys.argv[1]=="--install-exe":
         source,target=Path(sys.argv[2]),Path(sys.argv[3])
         if not source.is_file() or source.name!="PoE2BuildManager.exe" or target.name!="PoE2BuildManager.exe" or linked(target):

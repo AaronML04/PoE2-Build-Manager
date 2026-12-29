@@ -1,0 +1,34 @@
+name: Windows installer
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths: ['.github/workflows/windows-installer.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -q
+      - run: python -m pip install pyinstaller tkinterdnd2
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all tkinterdnd2 --icon app.ico --add-data "app.ico;." --name PoE2BuildManager --distpath "." app.pyw
+      - shell: pwsh
+        run: |
+          git rev-parse HEAD | Set-Content -Encoding ascii .installed-revision
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python manager.py --build-installer . .\release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PoE2BuildManager-Setup-2.0
+          path: release/PoE2BuildManager-Setup-2.0.exe
+          if-no-files-found: error

@@ -1,4 +1,17 @@
-# PoE II Build Manager · 1.4.2
+# PoE II Build Manager · 2.0
+
+## Versión 2.0 — Biblioteca y asistente de juego
+
+- Orden por progresión: actos, niveles explícitos, endgame y nombres naturales. No se inventan los niveles de cada acto.
+- Comparación de dos variantes por habilidades, soportes, equipo y pasivas; avisos estructurales de formato antes de activar (no garantizan compatibilidad con el parche del juego).
+- Archivo de builds sin borrarlas ni desactivarlas; restauración desde el filtro Archivo.
+- Asistente con nivel manual, lista de habilidades, soportes y equipo de la guía, objetivos marcables y progreso persistente por variante. Modo compacto siempre visible opcional. No lee la memoria ni el inventario del juego.
+- Exportar/importar un perfil ZIP con sus archivos, ficha, portada, notas, favoritos, enlaces y objetivos; crea una build nueva sin sobrescribir. Exporta los archivos propios del perfil elegido, no sus subcarpetas. La copia de seguridad global sigue disponible.
+- Herramientas de guías: búsqueda de Mobalytics/Maxroll, enlace de guía, revisión manual del parche, importación de enlaces HTTPS directos .build/.zip y comprobación del hash remoto sin sustituir archivos. Las páginas de guía se abren en el navegador para usar la exportación oficial; no se usa una API no documentada. Path of Building: abrir el programa, copiar el código/enlace e importar su exportación al Build Planner. También se ofrece acceso a las suscripciones oficiales.
+- Instalador opcional para Windows por usuario (Inno Setup 6), sin permisos de administrador, con accesos directos y desinstalador nativo. Puede generarse desde Herramientas si se dispone de ISCC.exe, o mediante el flujo de compilación de GitHub Actions.
+- Actualizador visual existente: mantiene la biblioteca e instala archivos en la carpeta actual, sin otro ZIP.
+
+Validación: 66 pruebas automatizadas superadas. La interfaz, el juego y la instalación real deben revisarse en Windows.
 
 ## Novedades 1.4.2 — Interfaz y actualizador visual
 
@@ -129,4 +142,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.4.2 de desarrollo: lógica verificada mediante 59 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 2.0: lógica verificada mediante 66 pruebas automatizadas; interfaz y empaquetado requieren verificación en Windows.

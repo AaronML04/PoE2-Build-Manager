@@ -1,4 +1,4 @@
-"""PoE II Build Manager — desktop interface, v1.4.2."""
+"""PoE II Build Manager — desktop interface, v2.0."""
 import os, subprocess, webbrowser, sys, shutil, threading, queue, math, tempfile, time
 from datetime import datetime
 from pathlib import Path
@@ -6,7 +6,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog
 from manager import (Manager, filter_files, search_key, PROGRESS_STAGES, PROFILE_ICONS,
                      safe_guide_url, read_build, build_guide, build_entries, build_levels, check_update, THEMES, MAX_COVER, encode_cover,
-                     progress_fraction, skill_icon_key, clean_generated_files)
+                     progress_fraction, skill_icon_key, clean_generated_files, compare_variants, level_text,
+                     GUIDE_SITES, guide_search_url, direct_download_name, download_guide_file, find_iscc, build_installer)
 
 BG="#0D1015"; PANEL="#151A22"; SIDE="#131820"; TILE="#1D2530"; GOLD="#E5BE76"; TEXT="#F1F2F4"; MUTED="#A3ADBA"; BORDER="#303A47"; GREEN="#87D6AA"; DEEP="#10141B"
 SURFACE="#202936";SOFT="#2B3543";DANGER="#F1A2A7"
@@ -44,7 +45,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.4.2")
+        self.title("PoE II · Build Manager 2.0")
         if os.name=="nt":
             try:
                 import ctypes
@@ -70,6 +71,8 @@ class App(tk.Tk):
         if self.lang not in ("es","en"):self.lang="es"
         self.view=self.manager.preference("view","cards")
         if self.view not in ("cards","list"):self.view="cards"
+        self.file_sort=self.manager.preference("file_sort","progression")
+        if self.file_sort not in ("name","progression"):self.file_sort="progression"
         self.group_sort=self.manager.preference("group_sort","name")
         if self.group_sort not in ("name","recent","progress","used"):self.group_sort="name"
         self.sidebar_visible=True;self.group=None;self.names=[];self.all_names=[];self.card_selected=set();self.card_anchor=None
@@ -88,7 +91,7 @@ class App(tk.Tk):
             except tk.TclError:pass
         self.style=ttk.Style(self);self.style.theme_use("clam")
         self.configure_styles()
-        groups=self.manager.groups();self.group=groups[0] if groups else None
+        groups=self.manager.filtered_groups();self.group=groups[0] if groups else None
         self.render()
         self.after_idle(lambda:self.dark_title(self))
         if os.name=="nt":
@@ -330,18 +333,18 @@ class App(tk.Tk):
         for widget in self.winfo_children():widget.destroy()
         self.group_controls=[]
         self.group_query=tk.StringVar();self.file_query=tk.StringVar()
-        self.favorite_only=False;self.status_filter="all";self.card_selected=set();self.card_anchor=None
+        self.favorite_only=False;self.archived_only=bool(self.group and self.manager.is_archived(self.group));self.status_filter="all";self.card_selected=set();self.card_anchor=None
         header=tk.Frame(self,bg=SIDE,padx=20,pady=11);header.pack(fill="x")
         brand=tk.Frame(header,bg=SIDE);brand.pack(side="left")
         if "rune" in self.images:tk.Label(brand,image=self.images["rune"],bg=SIDE).pack(side="left",padx=(0,9))
         brand_copy=tk.Frame(brand,bg=SIDE);brand_copy.pack(side="left")
         self.text(brand_copy,"Build Manager",20,TEXT,SIDE,True,anchor="w").pack(fill="x")
-        self.text(brand_copy,"POE II  ·  1.4.2",9,GOLD,SIDE,anchor="w").pack(fill="x")
+        self.text(brand_copy,"POE II  ·  2.0",9,GOLD,SIDE,anchor="w").pack(fill="x")
         self.button(header,self.l("⚙ Ajustes","⚙ Settings"),self.settings).pack(side="right",padx=(6,0))
         self.update_button=self.button(header,self.l("Actualizaciones","Updates"),self.update_clicked)
         self.update_button.pack(side="right",padx=(6,0))
         self.paint_update_button()
-        self.button(header,self.l("Respaldo","Backup"),self.backup).pack(side="right",padx=(6,0))
+        self.button(header,self.l("Herramientas","Tools"),self.toolbox).pack(side="right",padx=(6,0))
         self.button(header,"ES / EN",lambda:self.change_language(1 if self.lang=="es" else 0)).pack(side="right",padx=(6,0))
         self.sidebar_toggle=self.button(header,"☰",self.toggle_sidebar)
         self.sidebar_toggle.pack(side="right",padx=(6,0))
@@ -350,6 +353,7 @@ class App(tk.Tk):
         self.status=self.text(foot,"",10,MUTED,SIDE);self.status.pack(side="left")
         self.button(foot,self.l("↗ BuildPlanner","↗ BuildPlanner"),self.open_game).pack(side="right")
         self.button(foot,self.l("↻ Actualizar vista","↻ Refresh view"),lambda:self.safely(self.refresh)).pack(side="right",padx=6)
+        self.button(foot,self.l("Modo compacto","Compact mode"),lambda:self.show_assistant(True),group=True).pack(side="right",padx=6)
         body=tk.Frame(self,bg=BG,padx=14,pady=14);body.pack(fill="both",expand=True)
         self.sidebar=tk.Frame(body,bg=SIDE,width=244,padx=13,pady=15,highlightbackground=BORDER,highlightthickness=1);self.sidebar.pack_propagate(False)
         if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",padx=(0,14))
@@ -363,7 +367,7 @@ class App(tk.Tk):
         self.entry(self.side_filters,self.group_query).pack(fill="x",ipady=6)
         modes=tk.Frame(self.side_filters,bg=SIDE);modes.pack(fill="x",pady=(9,10))
         self.build_filter_buttons=[]
-        for i,name in enumerate((self.l("Todas","All"),self.l("★ Favoritas","★ Favorites"))):
+        for i,name in enumerate((self.l("Todas","All"),self.l("★","★"),self.l("Archivo","Archive"))):
             b=self.button(modes,name,lambda i=i:self.set_group_filter(i));b.pack(side="left",fill="x",expand=True,padx=(0,4 if i==0 else 0));self.build_filter_buttons.append(b)
         self.sort_combo=self.combo(self.side_filters,[self.l("Nombre A–Z","Name A–Z"),self.l("Recientes","Recent"),self.l("Progreso","Progress"),self.l("Último uso","Last used")],("name","recent","progress","used").index(self.group_sort),self.change_sort)
         self.sort_combo.pack(fill="x",pady=(0,8))
@@ -402,8 +406,10 @@ class App(tk.Tk):
         self.progress_bar.pack(side="left")
         self.progress_label=self.text(progress_row,"",9,GOLD,PANEL);self.progress_label.pack(side="left",padx=7)
         actions=tk.Frame(hero,bg=PANEL);actions.pack(side="right",padx=(8,0))
-        self.button(actions,self.l("Ver detalles","View details"),self.show_details,True,group=True).pack(fill="x")
-        self.favorite_button=self.button(actions,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(fill="x",pady=(5,0))
+        self.button(actions,self.l("Asistente","Assistant"),self.show_assistant,True,group=True).pack(fill="x")
+        detail_row=tk.Frame(actions,bg=PANEL);detail_row.pack(fill="x",pady=(5,0))
+        self.button(detail_row,self.l("Ficha","Details"),self.show_details,group=True).pack(side="left",fill="x",expand=True)
+        self.favorite_button=self.button(detail_row,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(side="right",padx=(4,0))
         imports=tk.Frame(self.work,bg=BG);imports.pack(fill="x",pady=(0,9))
         self.text(imports,self.l("Archivos","Files"),16,TEXT,BG,True).pack(side="left")
         self.button(imports,self.l("+ Importar","+ Import"),self.import_files,True,group=True).pack(side="right")
@@ -414,6 +420,8 @@ class App(tk.Tk):
         self.entry(toolbar,self.file_query).pack(side="left",fill="x",expand=True,ipady=5,padx=(0,8))
         self.list_btn=self.button(toolbar,self.l("Lista","List"),lambda:self.set_view("list"));self.list_btn.pack(side="right",padx=(4,0))
         self.cards_btn=self.button(toolbar,self.l("Tarjetas","Cards"),lambda:self.set_view("cards"));self.cards_btn.pack(side="right")
+        file_order=self.combo(toolbar,[self.l("Por progresión","Progression"),self.l("Por nombre","Name")],("progression","name").index(self.file_sort),self.change_file_sort)
+        file_order.config(width=13);file_order.pack(side="right",padx=(0,7))
         filters=tk.Frame(self.work,bg=BG);filters.pack(fill="x",pady=(0,10))
         self.status_buttons=[]
         for i,name in enumerate((self.l("Todos","All"),self.l("Activos","Active"),self.l("Externos","External"),self.l("Inactivos","Inactive"))):
@@ -509,17 +517,17 @@ class App(tk.Tk):
         else:self.sidebar.pack_forget()
         self.sidebar_toggle.config(text="☰")
     def set_group_filter(self,index):
-        self.favorite_only=bool(index);self.paint_segments(self.build_filter_buttons,index);self.apply_group_filter()
+        self.favorite_only=index==1;self.archived_only=index==2;self.paint_segments(self.build_filter_buttons,index);self.apply_group_filter()
     def set_status_filter(self,index):
         self.status_filter=("all","activa","externa","inactive")[index];self.paint_segments(self.status_buttons,index);self.refresh_files()
     def apply_group_filter(self):
-        groups=self.manager.filtered_groups(self.group_query.get(),self.favorite_only,self.group_sort)
+        groups=self.manager.filtered_groups(self.group_query.get(),self.favorite_only,self.group_sort,self.archived_only)
         if self.group not in groups:
             self.group=groups[0] if groups else None
             self.card_selected.clear();self.listbox.selection_clear(0,"end")
         self.refresh_groups();self.refresh()
     def refresh_groups(self):
-        groups=self.manager.filtered_groups(self.group_query.get(),self.favorite_only,self.group_sort);favorites=self.manager.favorites()
+        groups=self.manager.filtered_groups(self.group_query.get(),self.favorite_only,self.group_sort,self.archived_only);favorites=self.manager.favorites()
         opened={g for g in groups if self.tree.exists(g) and self.tree.item(g,"open")}
         nodes=self.tree.get_children()
         if nodes:self.tree.delete(*nodes)
@@ -530,7 +538,7 @@ class App(tk.Tk):
         if self.group and self.tree.exists(self.group):self.tree.selection_set(self.group);self.tree.see(self.group)
         total=len(self.manager.groups())
         self.group_count.config(text=str(total))
-        self.paint_segments(self.build_filter_buttons,int(self.favorite_only))
+        self.paint_segments(self.build_filter_buttons,2 if self.archived_only else int(self.favorite_only))
         if total and not self.side_filters.winfo_manager():self.side_filters.pack(fill="x",before=self.tree_frame)
         elif not total:self.side_filters.pack_forget()
         if total and self.group and not self.side_manage.winfo_manager():self.side_manage.pack(fill="x",pady=(8,0))
@@ -545,7 +553,7 @@ class App(tk.Tk):
             self.group=items[0];self.card_selected.clear();self.listbox.selection_clear(0,"end");self.file_query.set("");self.safely(self.refresh)
     def select_group(self,group):
         self.group=group
-        self.favorite_only=False;self.paint_segments(self.build_filter_buttons,0)
+        self.favorite_only=False;self.archived_only=bool(group and self.manager.is_archived(group));self.paint_segments(self.build_filter_buttons,2 if self.archived_only else 0)
         if self.group_query.get():self.group_query.set("")
         self.card_selected.clear();self.listbox.selection_clear(0,"end");self.file_query.set("")
         self.refresh_groups();self.refresh()
@@ -573,7 +581,7 @@ class App(tk.Tk):
             self.cover_key=cover;self.hero_cover=self.make_cover(cover)
         self.hero_icon.config(image=self.hero_cover or self.images.get(key,""))
         self.heading.config(text=self.group.replace("/","  /  ") if self.group else self.l("Tu biblioteca","Your library"))
-        self.favorite_button.config(text=self.l("★ Favorita","★ Favorite") if self.group in self.manager.favorites() else self.l("☆ Favorita","☆ Favorite"))
+        self.favorite_button.config(text="★" if self.group in self.manager.favorites() else "☆")
         self.refresh_files()
         self.status.config(text=self.l(f"● {self.manager.active_count()} activas  ·  {len(self.manager.existing_builds())} externas",f"● {self.manager.active_count()} active  ·  {len(self.manager.existing_builds())} external"))
     def status_text(self,status):
@@ -581,7 +589,8 @@ class App(tk.Tk):
     def refresh_files(self,previous=None):
         if not hasattr(self,"host"):return
         previous=set(self.selected()) if previous is None else set(previous)
-        self.all_names=[p.name for p in self.manager.builds(self.group)] if self.group else []
+        self.all_names=[p.name for p in self.manager.sorted_builds(self.group,self.file_sort)] if self.group else []
+        self.validation={n:self.manager.analysis(self.group,n)[1] for n in self.all_names} if self.group else {}
         self.statuses=self.manager.active_statuses(self.group) if self.group else {}
         self.names=filter_files(self.all_names,self.statuses,self.file_query.get(),self.status_filter)
         self.card_selected=previous & set(self.names)
@@ -597,7 +606,7 @@ class App(tk.Tk):
         self.listbox.delete(0,"end")
         for idx,name in enumerate(self.names):
             status=self.statuses.get(name,"")
-            self.listbox.insert("end",f"  {self.status_text(status):<10}  {name}")
+            self.listbox.insert("end",f"  {self.status_text(status):<10}  {'⚠ ' if self.validation.get(name) else ''}{name}")
             self.listbox.itemconfig(idx,background=SURFACE if idx%2==0 else DEEP,
                                     foreground=GREEN if status=="activa" else GOLD if status=="externa" else TEXT)
             if name in self.card_selected:self.listbox.selection_set(idx)
@@ -641,7 +650,7 @@ class App(tk.Tk):
             selected_label=tk.Label(top,text="",bg=SURFACE,fg=MUTED,width=2,font=("Segoe UI",13,"bold"),cursor="hand2")
             selected_label.pack(side="right",padx=(5,0))
             bottom=tk.Frame(card,bg=SURFACE);bottom.pack(fill="x",pady=(7,0))
-            label=self.text(bottom,"● "+self.status_text(status),9,GREEN if status=="activa" else GOLD if status=="externa" else MUTED,SURFACE,anchor="w")
+            label=self.text(bottom,("⚠ "+self.l("Revisar formato","Check format")) if self.validation.get(name) else "● "+self.status_text(status),9,GOLD if self.validation.get(name) or status=="externa" else GREEN if status=="activa" else MUTED,SURFACE,anchor="w")
             label.pack(side="left")
             details=tk.Button(bottom,text=self.l("Ficha  ›","Details  ›"),command=lambda n=name:self.show_details(n),bg=SURFACE,fg=GOLD,activebackground=SELECT,activeforeground=GOLD,relief="flat",bd=0,padx=7,pady=3,cursor="hand2",font=("Segoe UI",9,"bold"))
             details.pack(side="right")
@@ -840,6 +849,10 @@ class App(tk.Tk):
             else:line(overview_text,self.l("Importa un archivo .build para consultar su contenido.","Import a .build file to see its content."))
             if data:
                 line(overview_text,plain(data.get("name")),"heading")
+                issues=self.manager.analysis(group,current.get())[1]
+                if issues:
+                    line(overview_text,self.l("Advertencias de formato","Format warnings"),"heading")
+                    for issue in issues[:20]:line(overview_text,issue)
                 for k,es,en in (("author","Autor","Author"),("class","Clase","Class"),("ascendancy","Ascendencia","Ascendancy")):
                     if plain(data.get(k)):line(overview_text,self.l(es,en)+": "+plain(data[k]))
                 line(overview_text,self.l("Descripción","Description"),"heading")
@@ -886,6 +899,381 @@ class App(tk.Tk):
         if not names:notebook.select(personal)
         self.wait_modal(dlg,self)
 
+    def change_file_sort(self,index):
+        self.file_sort=("progression","name")[index]
+        self.manager.set_preference("file_sort",self.file_sort)
+        self.refresh_files()
+
+    def need_group(self):
+        if not self.group:
+            self.add_group()
+        return self.group
+
+    def toolbox(self):
+        dlg=self.modal_window(self.l("Herramientas","Tools"),min(680,self.winfo_screenwidth()-40))
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,self.l("Herramientas de builds","Build tools"),"⋯")
+        def section(title,actions):
+            self.text(pane,title,11,GOLD,PANEL,True).pack(anchor="w",pady=(8,5))
+            grid=tk.Frame(pane,bg=PANEL);grid.pack(fill="x")
+            for i,(label,action,needs_group) in enumerate(actions):
+                def click(fn=action):
+                    dlg.destroy();self.safely(fn)
+                b=self.button(grid,label,click)
+                if needs_group and not self.group:b.config(state="disabled")
+                b.grid(row=i//2,column=i%2,sticky="ew",padx=(0,5),pady=3,ipady=3)
+            for i in range(2):grid.columnconfigure(i,weight=1,uniform="tools")
+        section(self.l("Build actual","Current build"),[
+            (self.l("Asistente de juego","Game assistant"),self.show_assistant,True),
+            (self.l("Modo compacto","Compact mode"),lambda:self.show_assistant(True),True),
+            (self.l("Comparar variantes","Compare variants"),self.compare_dialog,True),
+            (self.l("Restaurar build" if self.group and self.manager.is_archived(self.group) else "Archivar build","Restore build" if self.group and self.manager.is_archived(self.group) else "Archive build"),self.archive_current,True),
+            (self.l("Exportar perfil completo","Export complete profile"),self.export_profile,True),
+            (self.l("Importar desde enlace","Import from link"),self.guide_links,False)])
+        section(self.l("Biblioteca y guías","Library and guides"),[
+            (self.l("Buscar guías","Find guides"),self.search_guides,False),
+            ("Path of Building",self.pob_dialog,False),
+            (self.l("Importar perfil","Import profile"),self.import_profile,False),
+            (self.l("Copia de seguridad","Full backup"),self.backup,False),
+            (self.l("Crear instalador Windows","Create Windows installer"),self.installer_dialog,False),
+            (self.l("Suscripciones oficiales","Official subscriptions"),lambda:self.open_guide(GUIDE_SITES["poe"],self),False)])
+        self.button(pane,self.l("Cerrar","Close"),dlg.destroy).pack(anchor="e",pady=(14,0))
+        self.wait_modal(dlg,self)
+
+    def archive_current(self):
+        if not self.group:return
+        group=self.group
+        restoring=self.manager.is_archived(group)
+        if not restoring and not self.confirm(self.l("Archivar build","Archive build"),self.l("Se ocultará de la biblioteca normal, sin borrar archivos ni detener las copias activas. Podrás restaurarla desde Archivo.","Hide from the normal library without deleting files or changing active game copies. Restore it from Archive.")):return
+        self.manager.archive_group(group,not restoring)
+        self.favorite_only=False;self.archived_only=not restoring
+        self.group=group
+        self.refresh_groups();self.refresh()
+
+    def export_profile(self):
+        if not self.group:return
+        filename=filedialog.asksaveasfilename(parent=self,defaultextension=".zip",initialfile=self.group.rsplit("/",1)[-1]+".poe2-profile.zip",filetypes=[("ZIP","*.zip")])
+        if filename:
+            self.safely(lambda:(self.manager.export_profile(self.group,filename),self.info(self.l("Perfil exportado","Profile exported"),self.l("Incluye los archivos de esta build, notas, portada, progreso, objetivos y enlaces.","Includes this build's files, notes, cover, progress, objectives and links."))))
+
+    def import_profile(self):
+        filename=filedialog.askopenfilename(parent=self,title=self.l("Importar perfil","Import profile"),filetypes=[("ZIP","*.zip")])
+        if filename:
+            def action():
+                group=self.manager.import_profile(filename);self.select_group(group)
+                self.info(self.l("Perfil importado","Profile imported"),self.l("Se ha creado una build independiente. No se ha sobrescrito ninguna de las existentes.","A separate build was created; existing builds were not overwritten."))
+            self.safely(action)
+
+    def compare_dialog(self):
+        if not self.group:return
+        group=self.group;names=[p.name for p in self.manager.sorted_builds(group)]
+        if len(names)<2:return self.info(self.l("Comparar","Compare"),self.l("Importa al menos dos variantes de la misma build.","Import at least two variants of the same build."))
+        dlg=self.modal_window(self.l("Comparación de variantes","Variant comparison"),min(850,self.winfo_screenwidth()-40))
+        dlg.resizable(True,True)
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=18);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,self.l("Comparar variantes","Compare variants"),"↔")
+        selectors=tk.Frame(pane,bg=PANEL);selectors.pack(fill="x",pady=(0,10))
+        choices=[]
+        for i,label in enumerate((self.l("Antes","Before"),self.l("Después","After"))):
+            f=tk.Frame(selectors,bg=PANEL);f.pack(side="left",fill="x",expand=True,padx=(0,8))
+            self.text(f,label,10,MUTED,PANEL).pack(anchor="w",pady=(0,4))
+            combo=ttk.Combobox(f,values=names,state="readonly");combo.current(i);combo.pack(fill="x");choices.append(combo)
+        footer=tk.Frame(pane,bg=PANEL);footer.pack(side="bottom",fill="x",pady=(10,0))
+        self.button(footer,self.l("Cerrar","Close"),dlg.destroy).pack(side="right")
+        host=tk.Frame(pane,bg=DEEP);host.pack(fill="both",expand=True)
+        body=tk.Text(host,bg=DEEP,fg=TEXT,wrap="word",height=18,width=60,relief="flat",padx=12,pady=10)
+        scrollbar=ttk.Scrollbar(host,orient="vertical",style="Slim.Vertical.TScrollbar",command=body.yview)
+        scrollbar.pack(side="right",fill="y");body.pack(side="left",fill="both",expand=True);body.config(yscrollcommand=scrollbar.set)
+        for tag,color in (("heading",GOLD),("added",GREEN),("removed",DANGER),("muted",MUTED)):body.tag_configure(tag,foreground=color)
+        def compare(event=None):
+            body.config(state="normal");body.delete("1.0","end")
+            left,li=self.manager.analysis(group,choices[0].get());right,ri=self.manager.analysis(group,choices[1].get())
+            if not left or not right:body.insert("end",self.l("No se pueden comparar archivos no reconocidos.","Unrecognized files cannot be compared."))
+            else:
+                if li or ri:body.insert("end",self.l("Hay advertencias de formato; la comparación es parcial.\n\n","Format warnings; comparison is partial.\n\n"),"muted")
+                comparison=compare_variants(left,right)
+                for key,es,en in (("skills","Habilidades","Skills"),("supports","Soportes","Supports"),("gear","Equipo","Gear"),("passives","Pasivas","Passives")):
+                    diff=comparison[key]
+                    body.insert("end",f"{self.l(es,en)}  ·  {diff['before']} → {diff['after']}\n","heading")
+                    for direction,tag,symbol in (("added","added","+"),("removed","removed","−"),("changed","muted","~")):
+                        rows=diff[direction]
+                        for goal in rows[:120]:
+                            extra=f" · {level_text(goal['interval'])}" if goal["interval"] is not None else ""
+                            body.insert("end",f"{symbol} {goal['title']}{extra}\n",tag)
+                        if len(rows)>120:body.insert("end",f"… {len(rows)-120}\n","muted")
+                    if not any(diff[k] for k in ("added","removed","changed")):body.insert("end",self.l("Sin cambios\n","No changes\n"),"muted")
+                    body.insert("end","\n")
+            body.config(state="disabled")
+        for combo in choices:combo.bind("<<ComboboxSelected>>",compare)
+        self.button(footer,self.l("Comparar","Compare"),compare,True).pack(side="right",padx=8)
+        compare();self.wait_modal(dlg,self)
+
+    def show_assistant(self,compact=False):
+        if not self.group:return
+        group=self.group;names=[p.name for p in self.manager.sorted_builds(group)]
+        if not names:return self.info(self.l("Asistente de juego","Game assistant"),self.l("Importa una build antes de abrir el asistente.","Import a build before opening the assistant."))
+        selected=self.selected();name=selected[0] if selected and selected[0] in names else names[0]
+        width=min(440 if compact else 760,self.winfo_screenwidth()-40)
+        dlg=self.modal_window(self.l("Modo compacto","Compact mode") if compact else self.l("Asistente de juego","Game assistant"),width)
+        dlg.resizable(True,True)
+        if compact:dlg.transient("");dlg.attributes("-topmost",True)
+        pane=tk.Frame(dlg,bg=PANEL,padx=15 if compact else 22,pady=14);pane.pack(fill="both",expand=True)
+        self.text(pane,group,17,TEXT,PANEL,True,wraplength=width-45,justify="left").pack(anchor="w",pady=(0,7))
+        current=tk.StringVar(value=name)
+        select=ttk.Combobox(pane,values=names,textvariable=current,state="readonly");select.pack(fill="x",pady=(0,6))
+        controls=tk.Frame(pane,bg=PANEL);controls.pack(fill="x",pady=(0,6))
+        self.text(controls,self.l("Nivel","Level"),10,GOLD,PANEL).pack(side="left")
+        level=tk.StringVar(value=str(self.manager.assistant_state(group)["level"]))
+        spin=tk.Spinbox(controls,from_=1,to=100,width=4,textvariable=level,bg=DEEP,fg=TEXT,insertbackground=TEXT,buttonbackground=TILE,relief="flat")
+        spin.pack(side="left",padx=6,ipady=5)
+        pending=tk.BooleanVar(value=True)
+        category=tk.StringVar(value="all")
+        catlabels=[self.l("Todo","All"),self.l("Habilidades","Skills"),self.l("Soportes","Supports"),self.l("Equipo","Gear")]
+        catkeys=("all","skills","supports","gear")
+        catcombo=ttk.Combobox(controls,values=catlabels,state="readonly",width=10 if compact else 15);catcombo.current(0);catcombo.pack(side="right")
+        stats=tk.Frame(pane,bg=PANEL);stats.pack(fill="x",pady=(0,6))
+        count=self.text(stats,"",10,GOLD,PANEL);count.pack(side="left")
+        bar=ttk.Progressbar(stats,style="Build.Horizontal.TProgressbar",maximum=100,length=80);bar.pack(side="left",padx=6)
+        body=tk.Frame(pane,bg=DEEP);body.pack(fill="both",expand=True)
+        self.style.configure("Goals.Treeview",background=DEEP,fieldbackground=DEEP,foreground=TEXT,rowheight=29,borderwidth=0,font=("Segoe UI",10))
+        self.style.map("Goals.Treeview",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
+        self.style.configure("Goals.Treeview.Heading",background=TILE,foreground=MUTED,relief="flat")
+        tree=ttk.Treeview(body,columns=("done","goal","levels"),show="headings",selectmode="browse",height=7 if compact else 10,style="Goals.Treeview")
+        tree.heading("done",text="✓");tree.column("done",width=30,stretch=False,anchor="center")
+        tree.heading("goal",text=self.l("Objetivo","Objective"));tree.column("goal",width=width-140,stretch=True)
+        tree.heading("levels",text=self.l("Nivel","Level"));tree.column("levels",width=65,stretch=False,anchor="center")
+        tree.tag_configure("done",foreground=GREEN)
+        scroll=ttk.Scrollbar(body,orient="vertical",style="Slim.Vertical.TScrollbar",command=tree.yview)
+        scroll.pack(side="right",fill="y");tree.pack(side="left",fill="both",expand=True);tree.config(yscrollcommand=scroll.set)
+        note=tk.Text(pane,bg=DEEP,fg=MUTED,height=3 if compact else 4,wrap="word",relief="flat",padx=8,pady=6,font=("Segoe UI",9),state="disabled")
+        note.pack(fill="x",pady=(6,0))
+        buttons=tk.Frame(pane,bg=PANEL);buttons.pack(fill="x",pady=(8,0))
+        topmost=tk.BooleanVar(value=compact)
+        tk.Checkbutton(buttons,text=self.l("Siempre visible","Always on top"),variable=topmost,command=lambda:dlg.attributes("-topmost",topmost.get()),bg=PANEL,fg=TEXT,selectcolor=DEEP,activebackground=PANEL,activeforeground=GOLD).pack(side="left")
+        self.button(buttons,self.l("Cerrar","Close"),dlg.destroy).pack(side="right")
+        task_map={}
+        def show_note(event=None):
+            ids=tree.selection();goal=task_map.get(ids[0]) if ids else None
+            note.config(state="normal");note.delete("1.0","end")
+            if goal:note.insert("end",goal["id"]+("\n"+goal["note"] if goal["note"] else ""))
+            else:note.insert("end",self.l("Selecciona un objetivo para ver la indicación. El seguimiento es manual.","Select an objective to see its note. Tracking is manual."))
+            note.config(state="disabled")
+        def refresh(event=None):
+            try:value=max(1,min(100,int(level.get())))
+            except ValueError:return
+            level.set(str(value))
+            try:goals,issues=self.manager.goals(group,current.get(),value)
+            except (OSError,ValueError) as exc:self.info(self.l("Asistente","Assistant"),str(exc),dlg);return
+            task_map.clear()
+            children=tree.get_children()
+            if children:tree.delete(*children)
+            done=sum(g["done"] for g in goals)
+            count.config(text=f"{done}/{len(goals)} "+self.l("objetivos","goals"));bar.config(value=100*done/len(goals) if goals else 0)
+            for goal in goals:
+                if pending.get() and goal["done"]:continue
+                if category.get()!="all" and category.get()!=goal["category"]:continue
+                if len(task_map)>=1200:break
+                key=goal["key"];task_map[key]=goal
+                kind={"skills":"H" if self.lang=="es" else "S","supports":"+","gear":"E" if self.lang=="es" else "G"}[goal["category"]]
+                title=f"{kind}  {goal['title']}"
+                tree.insert("","end",iid=key,values=("✓" if goal["done"] else "○",title,level_text(goal["interval"])),tags=("done",) if goal["done"] else ())
+            show_note()
+            if issues and not goals:
+                note.config(state="normal");note.delete("1.0","end");note.insert("end","\n".join(issues[:6]));note.config(state="disabled")
+        def set_level(event=None):
+            try:self.manager.set_assistant_level(group,int(level.get()))
+            except (OSError,ValueError):return
+            refresh()
+        def toggle(event=None):
+            selected_goal=tree.selection()
+            if not selected_goal:return
+            try:self.manager.toggle_goal(group,current.get(),selected_goal[0]);refresh()
+            except (ValueError,OSError) as exc:self.info(self.l("Asistente","Assistant"),str(exc),dlg)
+        self.button(controls,self.l("Aplicar","Apply"),set_level).pack(side="left")
+        tk.Checkbutton(pane,text=self.l("Solo pendientes","Pending only"),variable=pending,command=refresh,bg=PANEL,fg=TEXT,selectcolor=DEEP,activebackground=PANEL,activeforeground=GOLD).pack(anchor="w",before=body)
+        self.button(buttons,self.l("Marcar / desmarcar","Toggle"),toggle,True).pack(side="right",padx=6)
+        catcombo.bind("<<ComboboxSelected>>",lambda e:(category.set(catkeys[catcombo.current()]),refresh()))
+        select.bind("<<ComboboxSelected>>",refresh)
+        spin.bind("<Return>",set_level);spin.config(command=set_level)
+        tree.bind("<<TreeviewSelect>>",show_note);tree.bind("<Double-Button-1>",toggle);tree.bind("<space>",toggle)
+        refresh()
+        if compact:
+            self.center_modal(dlg,self);dlg.geometry(f"{width}x{min(560,dlg.winfo_screenheight()-70)}");dlg.lift()
+        else:self.wait_modal(dlg,self)
+
+    def search_guides(self):
+        dlg=self.modal_window(self.l("Buscar guías","Find guides"),560)
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,self.l("Encontrar una guía","Find a guide"),"↗")
+        query=tk.StringVar(value=self.group or "")
+        self.text(pane,self.l("Clase, habilidad o build","Class, skill or build"),10,MUTED,PANEL).pack(anchor="w",pady=(0,4))
+        entry=self.entry(pane,query);entry.pack(fill="x",ipady=8)
+        for provider,label in (("mobalytics","Mobalytics"),("maxroll","Maxroll"),("poe",self.l("Suscripciones oficiales de PoE 2","Official PoE 2 subscriptions"))):
+            self.button(pane,label+"  ↗",lambda p=provider:self.open_guide(guide_search_url(p,query.get()),dlg)).pack(fill="x",pady=(7,0))
+        self.text(pane,self.l("Los resultados se abren en tu navegador. No se recopilan datos de tu cuenta.","Results open in your browser. No account data is collected."),10,MUTED,PANEL,wraplength=490,justify="left").pack(anchor="w",pady=9)
+        self.button(pane,self.l("Vincular o importar enlace","Link or import URL"),lambda:(dlg.destroy(),self.guide_links()),True).pack(side="right",pady=5)
+        self.wait_modal(dlg,self)
+
+    def guide_links(self):
+        group=self.need_group()
+        if not group:return
+        profile=self.manager.profile(group);integration=self.manager.integration(group)
+        dlg=self.modal_window(self.l("Guías e importación","Guides and import"),min(680,self.winfo_screenwidth()-40))
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,self.l("Guía de la build","Build guide"),"↗",group)
+        guide=tk.StringVar(value=profile["guide"]);direct=tk.StringVar(value=integration["remote"]);patch=tk.StringVar(value=integration["patch"])
+        self.text(pane,self.l("Enlace a Mobalytics, Maxroll u otra guía","Mobalytics, Maxroll or guide URL"),10,MUTED,PANEL).pack(anchor="w")
+        self.entry(pane,guide).pack(fill="x",ipady=7,pady=(5,7))
+        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x")
+        def save_guide():
+            url=guide.get().strip()
+            if url and not safe_guide_url(url):raise ValueError(self.l("Enlace no válido.","Invalid URL."))
+            p=self.manager.profile(group)
+            self.manager.save_profile(group,p["notes"],url,p["tags"],p["icon"],p["progress"],p["cover"])
+            self.manager.save_integration(group,patch=patch.get())
+        def browse():
+            try:save_guide();self.open_guide(guide.get(),dlg)
+            except (ValueError,OSError) as exc:self.info(self.l("Guía","Guide"),str(exc),dlg)
+        self.button(row,self.l("Abrir guía y descargar","Open guide and download"),browse,True).pack(side="left")
+        def import_local():
+            try:save_guide()
+            except (ValueError,OSError) as exc:self.info(self.l("Guía","Guide"),str(exc),dlg);return
+            dlg.destroy();self.select_group(group);self.import_files()
+        self.button(row,self.l("Importar archivo descargado","Import downloaded file"),import_local).pack(side="left",padx=6)
+        self.text(pane,self.l("Enlace HTTPS directo a .build o .zip","Direct HTTPS .build or .zip link"),10,MUTED,PANEL).pack(anchor="w",pady=(16,4))
+        self.entry(pane,direct).pack(fill="x",ipady=7)
+        status=self.text(pane,self.l("Las páginas de guías se abren en el navegador; los archivos directos se descargan aquí.","Guide pages open in the browser; direct files are downloaded here."),10,MUTED,PANEL,wraplength=610,justify="left",anchor="w")
+        status.pack(fill="x",pady=7)
+        controls=tk.Frame(pane,bg=PANEL);controls.pack(fill="x")
+        busy=[False];results=queue.Queue()
+        def start(check=False):
+            if busy[0]:return
+            link=direct.get().strip()
+            if not direct_download_name(link):
+                self.info(self.l("Enlace directo","Direct link"),self.l("Pega un enlace HTTPS que termine en .build o .zip. Una página de guía no es un archivo descargable.","Paste a direct HTTPS link ending in .build or .zip. A guide page is not a downloadable file."),dlg);return
+            if check and (integration["remote"]!=link or not integration["remote_hash"]):
+                status.config(text=self.l("Primero importa este archivo para guardar su referencia.","Import this file first to save its baseline."));return
+            busy[0]=True;status.config(text=self.l("Consultando archivo remoto…","Checking remote file…"),fg=GOLD)
+            def worker():
+                try:results.put((True,download_guide_file(link)))
+                except Exception as exc:results.put((False,str(exc)))
+            threading.Thread(target=worker,daemon=True).start()
+            def poll():
+                try:success,result=results.get_nowait()
+                except queue.Empty:
+                    dlg.after(150,poll);return
+                busy[0]=False
+                if not success:status.config(text=str(result),fg=DANGER);return
+                filename,raw,digest=result
+                if check:
+                    same=digest==integration["remote_hash"]
+                    status.config(text=self.l("El archivo remoto no ha cambiado.","The remote file is unchanged.") if same else self.l("El archivo remoto es diferente. Revisa la guía antes de importar la nueva versión.","Remote file differs. Review the guide before importing the newer file."),fg=GREEN if same else GOLD)
+                    return
+                try:
+                    save_guide()
+                    with tempfile.TemporaryDirectory(prefix="PoE2Download-") as tmp:
+                        path=Path(tmp)/filename;path.write_bytes(raw)
+                        imported=self.manager.import_files(group,[path])
+                    integration.update(self.manager.save_integration(group,remote=link,remote_hash=digest,reviewed=datetime.now().isoformat(timespec="seconds")))
+                    self.select_group(group);status.config(text=self.l(f"{len(imported)} nuevos archivos importados. Los duplicados se conservan una sola vez.",f"{len(imported)} new files imported. Duplicate content is stored once."),fg=GREEN)
+                    update_review()
+                except Exception as exc:status.config(text=str(exc),fg=DANGER)
+            dlg.after(150,poll)
+        self.button(controls,self.l("Descargar e importar","Download and import"),start,True).pack(side="left")
+        self.button(controls,self.l("Comprobar cambios","Check changes"),lambda:start(True)).pack(side="left",padx=7)
+        meta=tk.Frame(pane,bg=PANEL);meta.pack(fill="x",pady=(15,5))
+        self.text(meta,self.l("Parche (manual)","Patch (manual)"),10,MUTED,PANEL).pack(side="left")
+        self.entry(meta,patch).pack(side="left",fill="x",expand=True,ipady=5,padx=6)
+        review=self.text(pane,"",10,MUTED,PANEL,wraplength=610,anchor="w");review.pack(fill="x")
+        def update_review():
+            stamp=integration.get("reviewed","")
+            review.config(text=self.l("Última revisión: ","Last reviewed: ")+(stamp[:10] if stamp else self.l("No registrada","Not recorded")))
+        update_review()
+        def reviewed():
+            try:save_guide();integration.update(self.manager.save_integration(group,reviewed=datetime.now().isoformat(timespec="seconds")));update_review()
+            except (ValueError,OSError) as exc:self.info(self.l("Guía","Guide"),str(exc),dlg)
+        footer=tk.Frame(pane,bg=PANEL);footer.pack(fill="x",pady=(12,0))
+        self.button(footer,self.l("Marcar revisada","Mark reviewed"),reviewed).pack(side="left")
+        def done():
+            try:save_guide()
+            except (ValueError,OSError) as exc:self.info(self.l("Guía","Guide"),str(exc),dlg);return
+            dlg.destroy();self.refresh()
+        self.button(footer,self.l("Guardar y cerrar","Save & close"),done,True).pack(side="right")
+        self.wait_modal(dlg,self)
+
+    def pob_dialog(self):
+        group=self.need_group()
+        if not group:return
+        dlg=self.modal_window("Path of Building",610)
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=18);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,"Path of Building","↗",group)
+        self.text(pane,self.l("Código o enlace de PoB 2","PoB 2 code or link"),10,MUTED,PANEL).pack(anchor="w")
+        code=tk.Text(pane,bg=DEEP,fg=TEXT,height=5,width=45,wrap="word",relief="flat",padx=8,pady=6)
+        code.pack(fill="x",pady=5);code.insert("1.0",self.manager.integration(group)["pob"])
+        path=tk.StringVar(value=self.manager.preference("pob_exe",""))
+        self.text(pane,self.l("Ejecutable de Path of Building 2","Path of Building 2 executable"),10,MUTED,PANEL).pack(anchor="w",pady=(9,4))
+        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x")
+        self.entry(row,path).pack(side="left",fill="x",expand=True,ipady=5)
+        def choose():
+            value=filedialog.askopenfilename(parent=dlg,filetypes=[("EXE","*.exe")])
+            if value:path.set(value);self.manager.set_preference("pob_exe",value)
+        self.button(row,self.l("Elegir","Browse"),choose).pack(side="right",padx=(6,0))
+        def save():
+            value=code.get("1.0","end-1c").strip();self.manager.save_integration(group,pob=value);self.manager.set_preference("pob_exe",path.get());return value
+        def copy_code():
+            value=save()
+            if value:self.clipboard_clear();self.clipboard_append(value)
+        def open_pob():
+            value=save()
+            if path.get() and Path(path.get()).is_file():
+                try:
+                    if value:self.clipboard_clear();self.clipboard_append(value)
+                    subprocess.Popen([path.get()],cwd=str(Path(path.get()).parent))
+                except OSError as exc:self.info("Path of Building",str(exc),dlg)
+            else:self.open_guide(GUIDE_SITES["pob"],dlg)
+        controls=tk.Frame(pane,bg=PANEL);controls.pack(fill="x",pady=7)
+        self.button(controls,self.l("Copiar código","Copy code"),copy_code).pack(side="left")
+        self.button(controls,self.l("Abrir PoB 2","Open PoB 2"),open_pob,True).pack(side="left",padx=6)
+        self.button(controls,self.l("Abrir enlace","Open link"),lambda:self.open_guide(save(),dlg)).pack(side="left")
+        self.text(pane,self.l("Importa el código en PoB 2 y usa su exportación al Build Planner. Después importa el .build aquí. No se convierte XML ni se calculan estadísticas de PoB.","Import the code in PoB 2 and use its Build Planner export; then import the .build here. XML is not converted and PoB stats are not calculated."),10,MUTED,PANEL,wraplength=550,justify="left").pack(anchor="w",pady=8)
+        footer=tk.Frame(pane,bg=PANEL);footer.pack(fill="x")
+        self.button(footer,self.l("Importar .build exportado","Import exported .build"),lambda:(save(),dlg.destroy(),self.select_group(group),self.import_files())).pack(side="left")
+        self.button(footer,self.l("Guardar","Save"),lambda:(save(),dlg.destroy()),True).pack(side="right")
+        self.wait_modal(dlg,self)
+
+    def installer_dialog(self):
+        compiler=find_iscc()
+        if not compiler:
+            if not self.confirm(self.l("Instalador de Windows","Windows installer"),self.l("Necesitas Inno Setup 6 para generar un instalador. ¿Buscar ISCC.exe instalado?","Inno Setup 6 is required to build the installer. Locate ISCC.exe?")):
+                return
+            compiler=filedialog.askopenfilename(parent=self,title="ISCC.exe",filetypes=[("ISCC","ISCC.exe")])
+            if not compiler:
+                self.open_guide("https://jrsoftware.org/isinfo.php",self);return
+        output=filedialog.askdirectory(parent=self,title=self.l("Carpeta del instalador","Installer output folder"))
+        if not output:return
+        dlg=self.modal_window(self.l("Crear instalador","Create installer"),520)
+        pane=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);pane.pack(fill="both",expand=True)
+        self.modal_heading(pane,self.l("Creando instalador","Building installer"),"↓")
+        status=self.text(pane,self.l("Preparando el instalador de Windows…","Preparing Windows installer…"),10,MUTED,PANEL,wraplength=460,justify="left")
+        status.pack(fill="x",pady=5)
+        progress=ttk.Progressbar(pane,mode="indeterminate",style="Build.Horizontal.TProgressbar");progress.pack(fill="x",pady=7);progress.start(15)
+        result=queue.Queue();logs=[];finished=[False]
+        close=self.button(pane,self.l("Cerrar","Close"),dlg.destroy);close.pack(anchor="e",pady=(10,0));close.config(state="disabled")
+        dlg.protocol("WM_DELETE_WINDOW",lambda:dlg.destroy() if finished[0] else None);dlg.bind("<Escape>",lambda e:None)
+        def worker():
+            try:result.put((True,str(build_installer(self.install_dir,output,compiler,logs.append))))
+            except Exception as exc:result.put((False,str(exc)))
+        threading.Thread(target=worker,daemon=True).start()
+        def poll():
+            try:ok,value=result.get_nowait()
+            except queue.Empty:dlg.after(150,poll);return
+            progress.stop();progress.config(mode="determinate",value=100 if ok else 0)
+            finished[0]=True;close.config(state="normal")
+            status.config(text=value,fg=GREEN if ok else DANGER)
+            if ok:self.button(pane,self.l("Abrir carpeta","Open folder"),lambda:self.open_path(output),True).pack(anchor="w",pady=6)
+            elif logs:self.button(pane,self.l("Ver diagnóstico","View diagnostic"),lambda:self.info(self.l("Diagnóstico","Diagnostic"),logs[-1][-3000:],dlg)).pack(anchor="w",pady=6)
+        dlg.after(100,poll);self.wait_modal(dlg,self)
+
     def add_group(self):
         name=self.ask_name(self.l("Crear build","Create build"),self.l("Nombre de la build:\nEj.: Mercenario de granadas","Build name:\ne.g. Grenade Mercenary"),parent=self)
         if name:self.safely(lambda:self.select_group(self.manager.add_group(name.strip())))
@@ -898,7 +1286,7 @@ class App(tk.Tk):
         if not self.confirm(self.l("Eliminar build","Delete build"),self.l(f"¿Mover '{self.group}' y todos sus archivos y subcarpetas a la papelera? Las copias activas se conservan hasta desactivar.",f"Move '{self.group}' and all its files and subfolders to the app trash? Active copies remain until deactivated."),parent=self):return
         def action():
             self.manager.remove_group(self.group)
-            groups=self.manager.groups();self.select_group(groups[0] if groups else None)
+            groups=self.manager.filtered_groups();self.select_group(groups[0] if groups else None)
         self.safely(action)
     def move_selected(self):
         names=self.selected()
@@ -978,6 +1366,8 @@ class App(tk.Tk):
         names=self.all_names if all_group else self.selected()
         if not names:return self.info(self.l("Activar","Activate"),self.l("Selecciona al menos un archivo.","Select at least one file."))
         if not self.ensure_game():return
+        warnings=[n for n in names if self.manager.analysis(self.group,n)[1]]
+        if warnings and not self.confirm(self.l("Revisar formato","Check format"),self.l("Estos archivos tienen posibles incompatibilidades:\n","These files may be incompatible:\n")+"\n".join(warnings)+self.l("\n\n¿Activarlos igualmente?","\n\nActivate anyway?")):return
         def action():
             preserved=self.manager.activate(self.group,names);self.refresh_groups();self.refresh()
             n=len(names)-len(self.manager.last_activation_skipped)

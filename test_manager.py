@@ -149,7 +149,7 @@ class ManagerTests(unittest.TestCase):
         self.m.state.pop("schema",None);self.m.save()
         old_state=dict(self.m.state)
         restarted=Manager(self.m.base)
-        self.assertEqual(restarted.state["schema"],5)
+        self.assertEqual(restarted.state["schema"],6)
         self.assertEqual(restarted.state["managed"],old_state["managed"])
         self.assertEqual(restarted.game,self.game)
         self.assertEqual(restarted.build("Mercenario","a.build").read_bytes(),b"a")
@@ -638,5 +638,97 @@ class VisualUpdateTests(unittest.TestCase):
         with patch("manager.wait_for_parent"),patch("manager.shutil.which",return_value="git"),patch("manager.update_command",side_effect=[None,None,subprocess.CalledProcessError(1,"build")]),patch("subprocess.run",return_value=subprocess.CompletedProcess([],0,self.rev+"\n","")),patch("manager.install_update_files") as install:
             with self.assertRaises(subprocess.CalledProcessError):perform_update(self.target,self.rev,123,stages.append,lambda _:None)
         self.assertEqual(stages,[0,1,2,3]);install.assert_not_called()
+
+class FinalVersionTests(ManagerTests):
+    # Reuse the fixtures without repeating the earlier suite.
+    def example(self,name="Act 2",extra=False):
+        data={"name":name,"version":1,"skills":[{"id":"SkillGemGrenade","level_interval":[1,30],"support_skills":[{"id":"SupportGemFire"}]}],
+              "inventory_slots":[{"inventory_id":"Crossbow","level_interval":[1,90]}]}
+        if extra:data["skills"].append({"id":"SkillGemOil","level_interval":20})
+        return data
+
+    def add_example(self,name="Act 2.build",extra=False):
+        return self.m.import_files("Mercenario",[self.source(name,json.dumps(self.example(Path(name).stem,extra)).encode())])
+
+    def test_v2_progression_and_compatibility(self):
+        from manager import variant_key,inspect_data
+        for name in ("Endgame.build","Level 90.build","Act 10.build","Act 2.build","Level 20.build"):
+            self.add_example(name)
+        self.assertEqual([x.name for x in self.m.sorted_builds("Mercenario")],["Act 2.build","Act 10.build","Level 20.build","Level 90.build","Endgame.build"])
+        self.assertFalse(inspect_data(self.example()))
+        self.assertTrue(inspect_data({"name":"Future","version":2,"skills":[{"id":"x","level_interval":[30,1]}]}))
+        self.assertTrue(inspect_data({}))
+
+    def test_v2_goals_and_comparison(self):
+        from manager import objective_entries,compare_variants
+        a=self.example();b=self.example(extra=True)
+        self.assertEqual(len(objective_entries(b,20)),4)
+        self.assertEqual(len(objective_entries(b,21)),3)
+        self.assertEqual(len(objective_entries(b,40)),1)
+        self.assertEqual(compare_variants(a,b)["skills"]["added"][0]["id"],"SkillGemOil")
+        self.add_example(extra=True)
+        goals,_=self.m.goals("Mercenario","Act 2.build",20)
+        self.m.toggle_goal("Mercenario","Act 2.build",goals[0]["key"])
+        self.m.set_assistant_level("Mercenario",20)
+        restarted=Manager(self.root/"app")
+        self.assertTrue(restarted.goals("Mercenario","Act 2.build",20)[0][0]["done"])
+        self.assertEqual(restarted.assistant_state("Mercenario")["level"],20)
+        restarted.move_build("Mercenario","Act 2.build","Bruja")
+        self.assertTrue(restarted.goals("Bruja","Act 2.build",20)[0][0]["done"])
+
+    def test_v2_archive_and_restore(self):
+        self.add_example()
+        self.m.activate("Mercenario",["Act 2.build"])
+        self.m.archive_group("Mercenario")
+        self.assertNotIn("Mercenario",self.m.filtered_groups())
+        self.assertIn("Mercenario",self.m.filtered_groups(archived_only=True))
+        self.assertEqual(self.m.active_count(),1)
+        self.m.archive_group("Mercenario",False)
+        self.assertIn("Mercenario",self.m.filtered_groups())
+
+    def test_v2_profile_roundtrip(self):
+        self.add_example(extra=True)
+        self.m.save_profile("Mercenario","notes","https://mobalytics.gg/poe-2/builds/example",["granadas"])
+        self.m.toggle_favorite("Mercenario")
+        self.m.save_integration("Mercenario",pob="code",patch="1.0",remote="https://example.com/a.build",remote_hash="a"*64)
+        self.m.set_assistant_level("Mercenario",20)
+        goal=self.m.goals("Mercenario","Act 2.build")[0][0]
+        self.m.toggle_goal("Mercenario","Act 2.build",goal["key"])
+        dest=self.m.export_profile("Mercenario",self.root/"profile.zip")
+        group=self.m.import_profile(dest)
+        self.assertEqual(group,"Mercenario (2)")
+        self.assertEqual(self.m.profile(group),self.m.profile("Mercenario"))
+        self.assertEqual(self.m.integration(group),self.m.integration("Mercenario"))
+        self.assertEqual(self.m.assistant_state(group),self.m.assistant_state("Mercenario"))
+        self.assertIn(group,self.m.favorites())
+        self.assertEqual(self.m.build(group,"Act 2.build").read_bytes(),self.m.build("Mercenario","Act 2.build").read_bytes())
+
+    def test_v2_profile_rejects_traversal(self):
+        dest=self.root/"bad.zip"
+        with zipfile.ZipFile(dest,"w") as z:
+            z.writestr("_poe2_profile.json",json.dumps({"format":"poe2-build-manager-profile","version":1,"name":"Bad"}))
+            z.writestr("files/../evil.build",b"x")
+        with self.assertRaises(ValueError):self.m.import_profile(dest)
+        self.assertNotIn("Bad",self.m.groups())
+
+    def test_v2_direct_guide_link(self):
+        from manager import direct_download_name,guide_search_url,download_guide_file
+        self.assertEqual(direct_download_name("https://example.com/test.build?download=1"),"test.build")
+        self.assertFalse(direct_download_name("https://mobalytics.gg/poe-2/builds/test"))
+        self.assertFalse(direct_download_name("http://example.com/test.build"))
+        self.assertIn("mobalytics.gg",guide_search_url("mobalytics","granadas"))
+        with self.assertRaises(ValueError):download_guide_file("https://localhost/a.build")
+
+    def test_v2_installer_script(self):
+        from manager import installer_script
+        script=installer_script(["app.ico","PoE2BuildManager.exe"])
+        self.assertIn("PrivilegesRequired=lowest",script)
+        self.assertIn("AppVersion=2.0",script)
+        self.assertIn("OutputBaseFilename=PoE2BuildManager-Setup-2.0",script)
+        with self.assertRaises(ValueError):installer_script(["../bad"])
+
+# Only add the seven new tests, not inherited tests.
+for _name in dir(ManagerTests):
+    if _name.startswith("test_"):setattr(FinalVersionTests,_name,None)
 
 if __name__=="__main__":unittest.main()
