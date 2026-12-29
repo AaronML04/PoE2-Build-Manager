@@ -1,9 +1,10 @@
-import unittest, tempfile, zipfile, json, os
+import unittest, tempfile, zipfile, json, os, base64, time, struct
 from unittest.mock import patch
 import subprocess
 from pathlib import Path
 from manager import (Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES,
-                     UPDATE_FILES, UPDATE_REF, check_update, install_update_files, installed_revision)
+                     UPDATE_FILES, UPDATE_REF, UPDATE_REPO, check_update, install_update_files, installed_revision,
+                     clean_generated_files, encode_cover, validate_cover, skill_icon_key, progress_fraction)
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -147,7 +148,7 @@ class ManagerTests(unittest.TestCase):
         self.m.state.pop("schema",None);self.m.save()
         old_state=dict(self.m.state)
         restarted=Manager(self.m.base)
-        self.assertEqual(restarted.state["schema"],4)
+        self.assertEqual(restarted.state["schema"],5)
         self.assertEqual(restarted.state["managed"],old_state["managed"])
         self.assertEqual(restarted.game,self.game)
         self.assertEqual(restarted.build("Mercenario","a.build").read_bytes(),b"a")
@@ -303,7 +304,7 @@ class ManagerTests(unittest.TestCase):
         child=self.m.add_group("Granadas","Mercenario")
         self.m.save_profile(child,"Notas","https://mobalytics.gg/poe-2",["Fuego","fuego","Granadas"],"crossbow",["act1","act4","invalid"])
         again=Manager(self.m.base)
-        self.assertEqual(again.profile(child),{"notes":"Notas","guide":"https://mobalytics.gg/poe-2","tags":["Fuego","Granadas"],"icon":"crossbow","progress":["act1","act4"]})
+        self.assertEqual(again.profile(child),{"notes":"Notas","guide":"https://mobalytics.gg/poe-2","tags":["Fuego","Granadas"],"icon":"crossbow","progress":["act1","act4"],"cover":""})
         again.rename_group("Mercenario","Merc")
         self.assertEqual(again.profile("Merc/Granadas")["notes"],"Notas")
         self.assertEqual(again.filtered_groups("fuego"),["Merc","Merc/Granadas"])
@@ -323,6 +324,122 @@ class ManagerTests(unittest.TestCase):
         backup,_=self.m.reset_library()
         self.assertEqual(self.m.state["build_metadata"],{})
         self.assertEqual(json.loads((backup/"config.json").read_text())["build_metadata"]["Mercenario"]["notes"],"My note")
+
+    def test_profile_cover_and_progress(self):
+        raw=base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0p8AAAAASUVORK5CYII=")
+        cover=encode_cover(raw)
+        self.m.save_profile("Mercenario",progress=["act1","act2","act1"],cover=cover)
+        again=Manager(self.m.base)
+        self.assertEqual(again.profile("Mercenario")["cover"],cover)
+        self.assertAlmostEqual(progress_fraction(again.profile("Mercenario")["progress"]),2/6)
+        self.assertEqual(progress_fraction(["act1","act1","bogus"]),1/6)
+        again.save_profile("Mercenario",notes="Keep cover")
+        self.assertEqual(again.profile("Mercenario")["cover"],cover)
+        again.save_profile("Mercenario",cover="")
+        self.assertEqual(again.profile("Mercenario")["cover"],"")
+        with self.assertRaises(ValueError):encode_cover(b"not png")
+        with self.assertRaises(ValueError):validate_cover("arbitrary")
+        with self.assertRaises(ValueError):encode_cover(raw[:16]+struct.pack(">II",9999,9999)+raw[24:])
+
+    def test_recent_use_persists_and_follows_group(self):
+        self.m.import_files("Mercenario",[self.source("a.build",b"a")])
+        self.m.import_files("Bruja",[self.source("b.build",b"b")])
+        with patch("manager.time.time",return_value=100):self.m.activate("Bruja",["b.build"])
+        with patch("manager.time.time",return_value=200):self.m.activate("Mercenario",["a.build"])
+        again=Manager(self.m.base)
+        self.assertEqual(again.filtered_groups(sort="used"),["Mercenario","Bruja"])
+        self.assertEqual(again.recent_groups()["Mercenario"],200)
+        again.rename_group("Mercenario","Granadas")
+        self.assertEqual(again.recent_groups()["Granadas"],200)
+        again.remove_group("Granadas")
+        self.assertNotIn("Granadas",again.recent_groups())
+        again.reset_library()
+        self.assertEqual(again.recent_groups(),{})
+
+    def test_cleanup_only_verified_duplicate_archives(self):
+        self.m.import_files("Mercenario",[self.source("a.build",b"duplicate")])
+        trash=self.m.base/"Papelera";trash.mkdir()
+        (trash/"old.build").write_bytes(b"duplicate")
+        (trash/"unique.build").write_bytes(b"unique")
+        archive=self.m.base/"Respaldo BuildPlanner"/"snapshot";archive.mkdir(parents=True)
+        (archive/"copy.build").write_bytes(b"duplicate")
+        (archive/"other.txt").write_bytes(b"notes")
+        reset=self.m.base/"Restablecimientos"/"snapshot";reset.mkdir(parents=True)
+        (reset/"saved.build").write_bytes(b"duplicate")
+        (reset/"config.json").write_text("{}")
+        removed,size=self.m.clean_redundant_archives()
+        self.assertEqual(set(removed),{trash/"old.build",archive/"copy.build"})
+        self.assertEqual(size,2*len(b"duplicate"))
+        self.assertTrue((trash/"unique.build").exists())
+        self.assertTrue((archive/"other.txt").exists())
+        self.assertTrue((reset/"saved.build").exists())
+        self.assertEqual(self.m.build("Mercenario","a.build").read_bytes(),b"duplicate")
+
+    def test_skill_emblem_categories(self):
+        self.assertEqual(skill_icon_key("Metadata/Items/Gems/SkillGemOilGrenade"),"crossbow")
+        self.assertEqual(skill_icon_key("SkillGemSpark"),"staff")
+        self.assertEqual(skill_icon_key("opaque-id"),"rune")
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.target=self.root/"app";self.target.mkdir()
+        self.tmp=self.root/"temp";self.tmp.mkdir()
+        for name in ("PoE2BuildManager.exe","manager.py","app.pyw"):(self.target/name).write_bytes(b"original")
+        self.now=time.time()
+    def tearDown(self):self.temp.cleanup()
+    def test_clean_generated_only(self):
+        env=self.target/".buildenv";(env/"Scripts").mkdir(parents=True)
+        (env/"pyvenv.cfg").write_text("home = C:/Python")
+        (env/"Scripts/pyinstaller.exe").write_bytes(b"tool")
+        build=self.target/"build"/"PoE2BuildManager";build.mkdir(parents=True)
+        (build/"Analysis-00.toc").write_bytes(b"generated")
+        (self.target/"build"/"user.txt").write_bytes(b"user")
+        (self.target/"PoE2BuildManager.spec").write_text("Analysis('app.pyw') # PoE2BuildManager")
+        cache=self.target/"__pycache__";cache.mkdir()
+        (cache/"manager.cpython-314.pyc").write_bytes(b"cache")
+        (cache/"user.cpython-314.pyc").write_bytes(b"user")
+        (self.target/"config.json").write_text("{}")
+        recovery=self.target/".poe-update-recovery";recovery.mkdir()
+        (recovery/"old.exe").write_bytes(b"old")
+        unknown=self.tmp/"PoE2Update-unrelated";unknown.mkdir()
+        active=self.tmp/"PoE2Compiler-active";active.mkdir()
+        (active/".poe2-build-manager-compiler").write_text("PoE2BuildManager")
+        stale=self.tmp/"PoE2Compiler-stale";stale.mkdir()
+        (stale/".poe2-build-manager-compiler").write_text("PoE2BuildManager")
+        os.utime(stale,(self.now-90000,)*2)
+        old=self.tmp/"PoE2Update-old";(old/".git").mkdir(parents=True)
+        (old/".git/config").write_text('[remote "origin"]\nurl = '+UPDATE_REPO)
+        os.utime(old,(self.now-90000,)*2)
+        os.utime(unknown,(self.now-90000,)*2)
+        removed,size,errors=clean_generated_files(self.target,self.tmp,self.now)
+        self.assertEqual(set(removed),{env,build,self.target/"PoE2BuildManager.spec",cache/"manager.cpython-314.pyc",stale,old})
+        self.assertGreater(size,0);self.assertEqual(errors,[])
+        for p in (self.target/"PoE2BuildManager.exe",self.target/"manager.py",self.target/"config.json",recovery,unknown,active,self.target/"build"/"user.txt",cache/"user.cpython-314.pyc"):
+            self.assertTrue(p.exists(),p)
+
+    def test_preserve_temp_with_unique_build_and_unknown_install(self):
+        stage=self.tmp/"PoE2Compiler-old";stage.mkdir()
+        (stage/".poe2-build-manager-compiler").write_text("PoE2BuildManager")
+        (stage/"unique.build").write_bytes(b"unique")
+        os.utime(stage,(self.now-90000,)*2)
+        self.assertEqual(clean_generated_files(self.target,self.tmp,self.now)[0],[])
+        self.assertTrue(stage.exists())
+        (self.target/"PoE2BuildManager.exe").unlink()
+        (self.target/"PoE2BuildManager.spec").write_text("Analysis('app.pyw') # PoE2BuildManager")
+        self.assertEqual(clean_generated_files(self.target,self.tmp,self.now)[0],[])
+        self.assertTrue((self.target/"PoE2BuildManager.spec").exists())
+
+    def test_skip_linked_artifacts(self):
+        env=self.target/".buildenv";(env/"Scripts").mkdir(parents=True)
+        (env/"pyvenv.cfg").write_text("home = C:/Python")
+        (env/"Scripts/pyinstaller.exe").write_bytes(b"tool")
+        outside=self.root/"other";outside.mkdir();(outside/"personal.txt").write_text("keep")
+        try:(env/"unsafe").symlink_to(outside,target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest("symlinks unavailable")
+        self.assertEqual(clean_generated_files(self.target,self.tmp,self.now)[0],[])
+        self.assertTrue((outside/"personal.txt").exists())
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):

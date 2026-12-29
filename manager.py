@@ -1,6 +1,6 @@
 """Filesystem layer for PoE II Build Manager."""
 from pathlib import Path
-import hashlib, json, os, re, shutil, tempfile, time, zipfile, unicodedata
+import hashlib, json, os, re, shutil, tempfile, time, zipfile, unicodedata, base64, struct, configparser
 from datetime import datetime
 from urllib.parse import urlsplit
 
@@ -9,7 +9,40 @@ MAX_FILE = 25 * 1024 * 1024
 MAX_TOTAL = 150 * 1024 * 1024
 
 PROGRESS_STAGES = ("act1", "act2", "act3", "act4", "pre_endgame", "endgame")
+MAX_COVER = 1024 * 1024
+THEMES = ("gold", "emerald", "violet", "crimson")
 PROFILE_ICONS = ("auto", "crossbow", "staff", "axe", "bow", "fist", "skull", "leaf", "daggers", "rune")
+
+def encode_cover(raw):
+    """Keep only bounded user-supplied PNGs, not arbitrary paths or URLs."""
+    if len(raw)>MAX_COVER or len(raw)<33 or raw[:8]!=b"\x89PNG\r\n\x1a\n" or raw[12:16]!=b"IHDR":
+        raise ValueError("Portada PNG no válida o demasiado grande (máx. 1 MB).")
+    width,height=struct.unpack(">II",raw[16:24])
+    if not (1<=width<=2048 and 1<=height<=2048):
+        raise ValueError("Resolución máxima: 2048 × 2048.")
+    return base64.b64encode(raw).decode("ascii")
+
+def validate_cover(value):
+    if not value:return ""
+    if not isinstance(value,str) or len(value)>MAX_COVER*4//3+8:raise ValueError("Invalid cover.")
+    try:return encode_cover(base64.b64decode(value,validate=True))
+    except (ValueError,TypeError) as exc:raise ValueError("Invalid PNG cover.") from exc
+
+def progress_fraction(progress):
+    return len(set(progress)&set(PROGRESS_STAGES))/len(PROGRESS_STAGES)
+
+def skill_icon_key(identifier):
+    """Original category emblems, not the original game artwork."""
+    key=search_key(identifier)
+    rules=(("crossbow",("grenade","crossbow","bolt","shrapnel","explosive","oil")),
+           ("bow",("arrow","bow","quiver","barrage")),
+           ("skull",("minion","skeleton","zombie","spectre","curse","chaos")),
+           ("staff",("spell","fireball","lightning","frost","ice","spark","meteor","flame")),
+           ("axe",("axe","mace","slam","hammer","earthquake","warcry")),
+           ("fist",("strike","palm","quarterstaff","unarmed")),
+           ("leaf",("plant","vine","thorn","druid","wolf","bear")),
+           ("daggers",("dagger","poison","assassin","blade")))
+    return next((icon for icon,words in rules if any(word in key for word in words)),"rune")
 
 def safe_guide_url(value):
     """Only explicit web links; never interpret file contents as commands."""
@@ -130,7 +163,7 @@ class Manager:
                 old=self.library/name
                 if old.is_dir() and not linked(old) and not any(old.iterdir()):
                     old.rmdir()
-        self.state["schema"] = 4
+        self.state["schema"] = 5
         self.last_duplicates = []
         self.last_activation_skipped = []
         self.save()
@@ -177,9 +210,10 @@ class Manager:
         raw=self.state.get("build_metadata",{}).get(group,{})
         return {"notes":raw.get("notes",""),"guide":raw.get("guide",""),
                 "tags":list(raw.get("tags",[])), "icon":raw.get("icon","auto"),
-                "progress":[s for s in PROGRESS_STAGES if s in raw.get("progress",[])]}
+                "progress":[s for s in PROGRESS_STAGES if s in raw.get("progress",[])],
+                "cover":raw.get("cover","")}
 
-    def save_profile(self,group,notes="",guide="",tags=(),icon="auto",progress=()):
+    def save_profile(self,group,notes="",guide="",tags=(),icon="auto",progress=(),cover=None):
         self.group_path(group)
         if guide.strip() and not safe_guide_url(guide):
             raise ValueError("Usa una URL http:// o https:// válida / Use a valid web URL.")
@@ -188,9 +222,20 @@ class Manager:
         for tag in tags:
             tag=tag.strip()[:80]
             if tag and search_key(tag) not in [search_key(t) for t in unique]:unique.append(tag)
+        cover=self.profile(group)["cover"] if cover is None else validate_cover(cover)
         self.state.setdefault("build_metadata",{})[group]={
             "notes":notes[:30000],"guide":safe_guide_url(guide),"tags":unique[:30],
-            "icon":icon,"progress":[s for s in PROGRESS_STAGES if s in progress]}
+            "icon":icon,"progress":[s for s in PROGRESS_STAGES if s in progress],"cover":cover}
+        self.save()
+
+    def recent_groups(self):
+        available=set(self.groups())
+        return {g:t for g,t in self.state.get("recent_groups",{}).items() if g in available and isinstance(t,(int,float))}
+
+    def record_used(self,group):
+        self.group_path(group)
+        recent=self.recent_groups();recent[group]=time.time()
+        self.state["recent_groups"]=dict(sorted(recent.items(),key=lambda x:-x[1])[:30])
         self.save()
 
     def filtered_groups(self,query="",favorites_only=False,sort="name"):
@@ -205,8 +250,10 @@ class Manager:
         children={}
         for g in groups:
             if g in visible:children.setdefault(g.rpartition("/")[0],[]).append(g)
+        last_used=self.recent_groups() if sort=="used" else {}
         def key(g):
             name=search_key(g)
+            if sort=="used":return (-last_used.get(g,0),name)
             if sort=="progress":return (-len(self.profile(g)["progress"]),name)
             if sort=="recent":
                 folder=self.group_path(g)
@@ -255,6 +302,8 @@ class Manager:
         self.state["favorites"]=[new+g[len(group):] if g==group or g.startswith(group+"/") else g for g in favorites]
         profiles=self.state.get("build_metadata",{})
         self.state["build_metadata"]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:v for g,v in profiles.items()}
+        history=self.state.get("recent_groups",{})
+        self.state["recent_groups"]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:t for g,t in history.items()}
         self._update_records(group,new)
         return new
     def remove_group(self,group):
@@ -265,6 +314,7 @@ class Manager:
         p.rename(dest)
         self.state["favorites"]=[g for g in self.state.get("favorites",[]) if g!=group and not g.startswith(group+"/")]
         self.state["build_metadata"]={g:v for g,v in self.state.get("build_metadata",{}).items() if g!=group and not g.startswith(group+"/")}
+        self.state["recent_groups"]={g:t for g,t in self.state.get("recent_groups",{}).items() if g!=group and not g.startswith(group+"/")}
         self.save()
         # Active copies remain until deactivation; the original is recoverable.
         return dest
@@ -437,6 +487,7 @@ class Manager:
             manifest[dest.name]={"hash":digest,"group":group,"source":source.name}
             known.add(digest)
             self.save()
+        self.record_used(group)
         return preserved
     def reset_library(self, archive_external=False):
         """Archive the library plus selected game copies; never delete originals without backup."""
@@ -469,6 +520,7 @@ class Manager:
         self.library.mkdir()
         self.state["favorites"]=[]
         self.state["build_metadata"]={}
+        self.state["recent_groups"]={}
         self.save()
         removed=[]
         for source,dest,digest in verified:
@@ -483,11 +535,56 @@ class Manager:
         self.save()
         return backup,removed
 
+    def redundant_archives(self):
+        """Return only archived .build copies with identical bytes in the library.
+        Reset snapshots are intentionally excluded: they carry historical config."""
+        if linked(self.library):return []
+        known={}
+        for group in self.groups():
+            for p in self.builds(group):
+                try:known[fingerprint(p)]=p
+                except OSError:pass
+        found=[]
+        for name in ("Papelera","Respaldo BuildPlanner"):
+            root=self.base/name
+            if not root.is_dir() or linked(root):continue
+            for folder,dirs,files in os.walk(root,followlinks=False):
+                folder=Path(folder)
+                dirs[:]=[d for d in dirs if not linked(folder/d)]
+                for file in files:
+                    p=folder/file
+                    if p.suffix.lower()!=".build" or linked(p) or not p.is_file():continue
+                    try:
+                        digest=fingerprint(p)
+                        if digest in known:found.append((p,known[digest],digest))
+                    except OSError:pass
+        return found
+
+    def clean_redundant_archives(self):
+        removed=[];size=0
+        for archive,original,digest in self.redundant_archives():
+            try:
+                if linked(archive) or linked(original) or fingerprint(original)!=digest or fingerprint(archive)!=digest:continue
+                n=archive.stat().st_size
+                archive.unlink();removed.append(archive);size+=n
+                parent=archive.parent
+                while parent!=self.base and parent.name not in ("Papelera","Respaldo BuildPlanner"):
+                    try:parent.rmdir()
+                    except OSError:break
+                    parent=parent.parent
+            except OSError:continue
+        for name in ("Papelera","Respaldo BuildPlanner"):
+            folder=self.base/name
+            if not linked(folder):
+                try:folder.rmdir()
+                except OSError:pass
+        return removed,size
+
     def backup(self,destination):
         dest=Path(destination)
         if dest.exists(): raise ValueError("La copia ya existe.")
         with zipfile.ZipFile(dest,"x",zipfile.ZIP_DEFLATED) as z:
-            z.writestr("_manager_metadata.json",json.dumps({"build_metadata":self.state.get("build_metadata",{}),"favorites":self.state.get("favorites",[])},ensure_ascii=False,indent=2))
+            z.writestr("_manager_metadata.json",json.dumps({"build_metadata":self.state.get("build_metadata",{}),"favorites":self.state.get("favorites",[]),"recent_groups":self.state.get("recent_groups",{})},ensure_ascii=False,indent=2))
             for group in self.groups():
                 for p in self.builds(group):
                     z.write(p, f"{group}/{p.name}")
@@ -501,6 +598,90 @@ UPDATE_REF = "refs/heads/develop"
 UPDATE_FILES = ("app.pyw","manager.py","test_manager.py","app.ico","Abrir.cmd",
                 "Crear_EXE.cmd","Actualizar.cmd","Restablecer.cmd","reset_data.py",
                 "README.md","LEEME.md","PoE2BuildManager.exe")
+
+def artifact_tree_size(path):
+    """Skip a tree entirely if it contains links, junctions or build data."""
+    if not path.is_dir() or linked(path):return None
+    size=0
+    try:
+        def fail(exc):raise exc
+        for folder,dirs,files in os.walk(path,followlinks=False,onerror=fail):
+            folder=Path(folder)
+            for name in dirs+files:
+                child=folder/name
+                if linked(child):return None
+                if child.is_file():
+                    if child.suffix.casefold()==".build" or child.name in ("config.json","Biblioteca","Papelera","Restablecimientos","Respaldo BuildPlanner") or child.name.startswith(".poe-update-"):return None
+                    size+=child.stat().st_size
+        return size
+    except OSError:return None
+
+def clean_generated_files(target,temp_root=None,now=None):
+    """Only proven PyInstaller/manager artifacts. No user backups, recovery
+    directories, unknown TEMP folders or other applications are touched."""
+    target=Path(target);temp_root=Path(temp_root or tempfile.gettempdir())
+    now=time.time() if now is None else now
+    removed=[];errors=[];size=0
+    if linked(target) or not all((target/n).is_file() and not linked(target/n) for n in ("PoE2BuildManager.exe","manager.py","app.pyw")):
+        return removed,size,errors
+    def remove(path,is_dir=False):
+        nonlocal size
+        try:
+            if linked(path):return
+            n=artifact_tree_size(path) if is_dir else path.stat().st_size
+            if n is None:return
+            if is_dir:shutil.rmtree(path)
+            else:path.unlink()
+            removed.append(path);size+=n
+        except OSError as exc:errors.append(str(path)+": "+str(exc))
+    env=target/".buildenv"
+    if (env/"pyvenv.cfg").is_file() and ((env/"Lib/site-packages/PyInstaller").is_dir() or (env/"Scripts/pyinstaller.exe").is_file()):remove(env,True)
+    build=target/"build"/"PoE2BuildManager"
+    if not linked(build.parent) and build.is_dir() and any((build/f).is_file() for f in ("Analysis-00.toc","PYZ-00.toc","EXE-00.toc")):remove(build,True)
+    if not linked(build.parent):
+        try:build.parent.rmdir()
+        except OSError:pass
+    spec=target/"PoE2BuildManager.spec"
+    if spec.is_file() and not linked(spec):
+        try:
+            if spec.stat().st_size<100000:
+                contents=spec.read_text("utf-8",errors="replace")
+                if "Analysis(" in contents and "app.pyw" in contents and "PoE2BuildManager" in contents:remove(spec)
+        except OSError:pass
+    cache=target/"__pycache__"
+    if cache.is_dir() and not linked(cache):
+        for p in cache.iterdir():
+            if p.is_file() and re.fullmatch(r"(?:manager|app|test_manager|reset_data)\.cpython-\d+(?:\.opt-\d+)?\.pyc",p.name):remove(p)
+        try:cache.rmdir()
+        except OSError:pass
+    dist=target/"dist"
+    exe=dist/"PoE2BuildManager.exe"
+    if not linked(dist) and exe.is_file() and not linked(exe):
+        try:
+            if fingerprint(exe)==fingerprint(target/"PoE2BuildManager.exe"):remove(exe)
+        except OSError:pass
+    if not linked(dist):
+        try:dist.rmdir()
+        except OSError:pass
+    if temp_root.is_dir() and not linked(temp_root):
+        for p in temp_root.iterdir():
+            if not p.is_dir() or linked(p) or not p.name.startswith(("PoE2Update-","PoE2Compiler-")):continue
+            try:
+                if now-p.stat().st_mtime<86400:continue
+                owned=False
+                marker=p/".poe2-build-manager-compiler"
+                if p.name.startswith("PoE2Compiler-") and marker.is_file() and not linked(marker):
+                    owned=marker.read_text("ascii").strip()=="PoE2BuildManager"
+                elif p.name.startswith("PoE2Update-"):
+                    for clone in (p,p/"source"):
+                        git=clone/".git";cfg=git/"config"
+                        if linked(clone) or linked(git) or linked(cfg) or not cfg.is_file():continue
+                        c=configparser.ConfigParser(interpolation=None)
+                        c.read(cfg,encoding="utf-8")
+                        if c.get('remote "origin"',"url",fallback="")==UPDATE_REPO:owned=True
+                if owned:remove(p,True)
+            except (OSError,ValueError,configparser.Error):continue
+    return removed,size,errors
 
 def valid_revision(value):
     return isinstance(value,str) and re.fullmatch(r"[a-fA-F0-9]{40}",value) is not None
@@ -631,5 +812,15 @@ if __name__=="__main__":
             try:input("Pulsa Enter para cerrar / Press Enter to close...")
             except EOFError:pass
             sys.exit(1)
+    elif len(sys.argv)==4 and sys.argv[1]=="--install-exe":
+        source,target=Path(sys.argv[2]),Path(sys.argv[3])
+        if not source.is_file() or source.name!="PoE2BuildManager.exe" or target.name!="PoE2BuildManager.exe" or linked(target):
+            sys.exit("Invalid executable.")
+        fd,tmp=tempfile.mkstemp(prefix=".poe-exe-",dir=target.parent)
+        os.close(fd)
+        try:
+            shutil.copy2(source,tmp);os.replace(tmp,target)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
     else:
         sys.exit("Use the Build Manager application.")

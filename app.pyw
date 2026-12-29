@@ -1,12 +1,27 @@
-"""PoE II Build Manager — desktop interface, v1.3.1."""
-import os, subprocess, webbrowser, sys, shutil, threading, queue
+"""PoE II Build Manager — desktop interface, v1.4."""
+import os, subprocess, webbrowser, sys, shutil, threading, queue, math
+from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog
 from manager import (Manager, filter_files, search_key, PROGRESS_STAGES, PROFILE_ICONS,
-                     safe_guide_url, read_build, build_guide, build_entries, build_levels, check_update)
+                     safe_guide_url, read_build, build_guide, build_entries, build_levels, check_update, THEMES, MAX_COVER, encode_cover,
+                     progress_fraction, skill_icon_key, clean_generated_files)
 
 BG="#101216"; PANEL="#191D24"; SIDE="#14171D"; TILE="#222831"; GOLD="#E5BE76"; TEXT="#F4F0E9"; MUTED="#A1A7B1"; BORDER="#303844"; GREEN="#80C59B"; DEEP="#111419"
+
+# Dark palettes keep contrast readable; users choose a preferred accent.
+PALETTES={
+    "gold":("#E5BE76","#403322","#F2D292"),
+    "emerald":("#8CDBBA","#233E35","#B1EDD3"),
+    "violet":("#C6A7F2","#392B4B","#DDC5FC"),
+    "crimson":("#F0A5A9","#472B31","#FFC5C8"),
+}
+SELECT="#403322";ACCENT_LIGHT="#F2D292"
+
+def apply_palette(theme):
+    global GOLD,SELECT,ACCENT_LIGHT
+    GOLD,SELECT,ACCENT_LIGHT=PALETTES.get(theme,PALETTES["gold"])
 
 # The generated original emblem images are embedded below; no online assets needed.
 ICON_DATA={'crossbow': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAADzUExURQoTGxMbISUpKAILFzc1K5iCVnVnSdexbBUXGLyYWOe9cUg0FkY+LsqiV6R6OZlzN4RtQ4lkKWhIGZRpKUg7IxsTBw0WITgqFIRoN0tFNV5bSIN8YJyQbq+aaSojF7egaKmLVcekZPPamUwwDHRbMpl4QnFLGLWOUWFaRKqERsWdVjolCmRLJY5wPFU8GDMbA8OfYrOKRmhWNnhSG1xBG2xSKXZWJUcrB+W5Zk9GMicZBhYKAEEtElVLNAkICT8xGcaYSpFuNlY2CiEcFKRzLR8kJ1ZEJntiOLyRSriIOtSnWKyAOTo1KYReJIBXGo5kH2I8DB5DPvUAAAAHdElNRQfqDB0SNSMDfDTdAAACy0lEQVRIx+WW71uiQBDHyfXHEgmySIt3F6cJlC7iCYLnaqRimBXV///XHKepR10FvLrnuXkFM3yY2dnv7LMM83/bUSEfB4olkA8sV2C+lOwxlyclOKnyQi6wJiIpV3tgnZezLvJ0k7LOA7B7SVfkxgonWIGN7XM67Kj45eu3s7NKTa3Jle/Nb+VGgfkcBYVyqcm2+Na51NZ0zmDPmxets9JlAXyS7VLvXFSOu62WQUylp1l9vdL5wQ46uv0RCoqKwLLNpt46dshQcBVPsEadn91ulR0IvfG7JGjoA92kk8mEuCMy5Ia96XBIkDKlFLuCINrvcVedjjmZyLHRfp/K/nXPp7JM+rEj/tlQkLS3zIabzfsTutlyuCB+gKc9ihl/QWIXjFnqSe7u453FygLjmUfpTikQMrJpKRwGUN25ZBktXcDcFPckKNsANGYGTQgMuuHKSowHpGhpMn7pau+8VW7sOF9SmNCsK0kwTmqt9TG7nxko3t3Nhq8FrfY4LdRebYHM8dVbZ78gB1mkDZPfALc5desd/5Wu2pSM0OHnvs9gb5zoF5zrnIfvcaL3V27wO5TcDSZUin+Q6nw+9fDAOrhiXdX/OiggWJUPglTnAnbx2tpHj2wNvic6cK3Ypy/BQBQw4tbcLtRQHj5SOQhrJ9t4YIjEwDx5aUrZhZ8MFtS29UIihqYdydumKDjFKKurTb2ycztYtzdNWYWpTg8A6kp81shIlCIcp7M1Ne3xCqCpFaAX4SgAD/EepMS29XocEi2JhCbMdpoDRkWiKbZTV3kwiEThMUUz31iABt2n6xygalSrT1x2Lh6Xx0fLypFxKiJkoBygJTmcZORpauR5kZP9FgCRZ9y3oyAzKIuiIxEp+0ZaMw8502Xm7kBnwCOkrKPMiySjZWTdL0jmNTL9kcA/0zx3K+pINAcWT9biOeclEGac4QOZk/vX7BfTslI6kXw+JAAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMAqjzk8AAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDB7/nbzAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTEyLTI5VDE4OjUzOjM0KzAwOjAwZx0AFQAAAABJRU5ErkJggg==', 'staff': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD5UExURQoTHAMMGB4hIEU5Iw0WIAABDqqhfdS0chgSCRUYGXNYKvvpp+nDdnhSGSwtLOzDa/LXkKpxEzYzKMSeWLSBLaBuIk1MPq2MT+O2XOvYov/3sbufVKJzKMaSN1lDHpd7SEo0FGtVJM2OEtSoVHlJCIVVDUkwDFdEJLaMQ7yTSNunMJZmDFQ6EtGdRqR5MiIdE2lSHOzBUEAsEGZFF4JdIsaZSK6BN3ljJOu2Nf7MOreHN3BJEpRqKPvpjv/ke2hBDicZCFU1CnlgH5h3N5xwKIVqNM+nUUUqCTckC4daF5hmGSciGC4hDSAPADMbAIthIzYoExYOBWA/EMTgXuEAAAAHdElNRQfqDB0SNSMDfDTdAAAB5ElEQVRIx7XWWXOiQBAA4GkTFkZxJRhjNjEREW+OrIirARfGC/CO///HLNmHfdxiuipTvH7VTXdP1xDyJQeQrHCDkrfCN1FCOArFklzmDEkh+75XSsrdZ7L5MQVVBVpVSqX7WgEKal5J4aGeJfr44+m58fJKSDOvBFXWAFp6u2p0Ol0CvX7ekNWBRDI4vBuNDPOWqFa+tsBN23ZU8jb8qev6aEybdcvNByeWN20Kv2aV+Wymm8J729fy1cb237xAyFJd/B7qPeqFOceAulHE3ntCMF8s5kthteYZHxp6G7p9Wkxhw+UIkeLBi6s8dwfTRKM8EGi8TsN6xdrtXB6XXag980VlxQ6MKyDt76EriuGR90JCL5BW2/i053SZdHzLjNiYK8+/uYJbO5pd0wVeCm5ZCk7LM//WuRgHv2WZiHXls6KcYraVFCgThKPQk5dHRDxQH92ThoDEPn+UMaWhjcOlnWCg4Wwqaw0hzaTVv99jQibXLeYfsz6u7Q+MIzRgESYiOGF4wcHrmW9t/Dvs7GOqSkALbFzE2CsKGAevFqqqBIJyhHI0Zch2sBQFs3Y0MNfqc0HucBHBbCDhpM9wg+OJKWrkxmY5xuQKyVTuOBh4SWtXDCQQG8hZpWPkmxz7lv//+QNnPzwjDJW9nQAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMAqjzk8AAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDB7/nbzAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTEyLTI5VDE4OjUzOjM0KzAwOjAwZx0AFQAAAABJRU5ErkJggg==', 'axe': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD5UExURQkSGwILFwcIDTc3NFhJLiMmJh0hJaKcg8+wciMcFEs+KdW9hnJvX1lVRfbprOzSjlg2CpRtMfnmqL2sfpCHbP/1tYpiJ0QuETQzKxUWFmxFDrabZ+jQmIVXFltBHJeEWY11SKd6Nfzil7KAMpxwLIRdJSsiFe/HdKuERks8JLeFN/jXiaRuH9SrZMaYSalzJGxSKbaLRYdnNbeTUXlYJjcpFAkUIOa9asOaV5ZqKOSvUWhNIzYoFHxhNEg0GLB9MVM7F6R0K5NjHW5YMmhIGdWmUJdxNDglC0UrCZ99RcaQOI9yPxkTCmI9DCccC3pSGRUNAnRLEzUeA8x4wswAAAAHdElNRQfqDB0SNSMDfDTdAAADQUlEQVRIx72WfXeaShCHWTS52rQRbbMUvWiUV7HSQJZrCLgucRXT4CL3+3+YGo/Yc1qMldPT+WvfHmZ+w+7sctwfNABOjxQZX6n8vK56wZ92d/lPrf7z2Lur96ec8h+uG8Iva/hm6+PlmyT4dNOC4n4JqHzet6R2p/VvBbzJ3dTkbg72bnMQ9huDxsVREry/GVwpqrbv6YYp7TAwtEyzMbo6ylUGrWvTMr9Ud58Gt+PmzjngTNv+WhuMbo+5rBmjmnJnOXaVA7wE3Hvk/cfx4OJ+8oB823g0imWCDwOj4QR64DwYtV7PDKdXJq7e9zqt0f1MJNHYMHrFLjvGaPIUzl1K+w+TBZl3WjbCd+Pxg0ug61F7srCL8gM+LxYT2ydLNB/GJCJVs3a9iKaYRF5YvVsGWLFni2oROH+0FwrBAYFmdRkgDwuQrkLsUjh9xjTwNGv2bVoEut9sOyLY80JNecFBNxHlNUuC7vBFIfXtsNZXZ7AIbCp+3w/mePjcV5cWojrTBOYR12mq1hTjuzRKn2BRbqAvRz7uI9ON2SZuaphpYkJUlGwYsRBEJMrktAhM5Uz1Q6IGm0TieAbFBJFEkDc8l2xiFcVIFbKsCKRpBtUQQsZ23TqvB4TxyasKaUNmBEIho0UaSbbOIqqSeN8HOhWT/TGs/w8DNRVkUgSG2VpQfW3F8sluxw3zdkyhmq1TvWjrSFlb8H0qSGAfgV9zsnxlLGzBYomvsbbTWSbkfbYSVrG0n9OzGWwXRvrqUs7aqnzQDxhmUt7W5aWcQgkccbnN6+xH4piLknyq7veffHy0BNAnaP0AQ1s+gJ4SfUXHS4cEv1jNQ6i0Lx5CDWwFcscNSL5l13NypdG8woLnR5V7qz4CDi0OR4e9LPf/FLx7RNwJA9jcH3OAx1oe6svw9O0BpMtcYzPXKEm/devkFiOknwXkpjt+UoYDxKGlQE5EVCoF6lNYLwWKTkmPIiypkS1Pbpdi8xAuF2rYTeulNgBD5TRK6bgZlwp1RQVWAgPc2jm8XM4Cu1HDkr2zSTBUxtcL3z/vJO5yI7zeyCWyA3QhEwSuzI9s+3JchtsWYfl8hTsyoqW4bX0sV6t+9yn+t+w7XQqAyUE3DW0AAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDAKo85PAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTI5VDE4OjQ5OjQ2KzAwOjAwe/528wAAACh0RVh0ZGF0ZTp0aW1lc3RhbXAAMjAyNi0xMi0yOVQxODo1MzozNCswMDowMGcdABUAAAAASUVORK5CYII=', 'bow': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAADeUExURQoSGwIMGE1DLmVWNQsKDLWGOjo0JkU7Jah3KzUpFhEZHygnIjEsIZN5RraMRGE/DkREOnpwT5aGWaaGSaR6NZpwLHJNGkgrBhUXGC4xLL6iZrSTU5p0NYRYGVg3CjkjByUZCp6OYtW1bcuhVoJdJVc7E+jDde7Fbi4gDWNMJ7mQSYhjKEc0GOS8b4xqNItvODYdAWpTK3tiNeW5ZpRtMVZFJ9KpWYxxQHdXJXJbMiMeFXlSGiojGa2ANpVpJhkUDR0iImhGFsCXTsSdV97AgUUvE3FECxgPBWE+EFlCHN8VcLIAAAAHdElNRQfqDB0SNSMDfDTdAAACQUlEQVRIx52Wa3faMAyGLa6hgbA24LhrLgyStWmAQgldIMFt1rFu//8PLQE7G905PTL6hIIfy0evLIsQBQNQWf0PV6ufSTaaLXUSCmtrHSWwQMiF3q31jL4SdfHp8so0jcGQWgwdEOD68vON7biWN2p4Ctz1l/HELyBW/NYDLAfk6uut6Vp3RzfEBoTW+OY+8jx29NpTLFefze2HhQgHbInlHldxbEqOwBopITzcPsW2dSdWgx4iuW+rxDeoV/mbLQ7sre5pOrCY5NprFAdZaBl2MlhUX5YMw5XoqL+L+HOVmTa6Zpg7GCYN4bxs8JeCpbbGxfmg3kUXG+TGbqdtj04XKUVhNfN7k1tudgQ22MwQoJMZ90RqsFIc1gZ8GMmUkg06MYRFtutuxSYKUsByFlUHVZEis5/SqrpDvBSNxOjLKkXfijKJrz/mrrwLgC5SQvb2WLPkLi28FGREHceTy3EB4UUvmnbQpD9FX4I2Tgqom896YsS5IzooWyLz8riaTF7naS474hr5OEG8S2PK8zdxUB3dEaMkGUb+m3TDDAumsRHEC6k9/hpC3gySZCS9ZYbkCEy1aRzI6lbRPovygSsl/1j7002ZQ7krH6ePtT/9EwLq90WgEH3OEuykPhUB1eYLkqdpGREYviPKkLxUHdZY7Sv7xfdQPDoKUsiQnIJCsf015nB2RsBDL94CejA5OavWybCDyQmY8f1vfGc7ASki4P+zMmRajtn/Pci6PY4cTN5ZFI3O4gAaGO7Mmf4A/gGJGDgbL13BLgAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMAqjzk8AAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDB7/nbzAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTEyLTI5VDE4OjUzOjM0KzAwOjAwZx0AFQAAAABJRU5ErkJggg==', 'fist': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD5UExURQkSGxUXGAILGHZsT8e4hrejb2JbRHpgMpF6SvrWfP7hjfXHaQkJC1NGLfnYhcmUPJZkG6uBOpGAV8GZUdekSu3HdP7sp+3CaJ9qHXVMEuW7Zv71q2pULNKdRJVoJdqrVfPMd+i2VoZYGLWPS+a2WNitWhUbILOKRXpRF2M9CcKNNs2WOLaCLbmFNHVIDNSwZad1KIZdIvLVjtfBhP7ll2lCDEk8JlY1CbB9MZdzNeCtUrF8K8iZRjokBpBcGIliJk0xCqBuI2hEE1c7EjEdBCcaCBoUCTUoFEYrByoiFUguCyIdFKh8NS8sInlVIEYzFpJuMuC+dv/3uyWtaKwAAAAHdElNRQfqDB0SNSMDfDTdAAADU0lEQVRIx82WXXfaOBCGsbNpAkls0zpQk1iAAkV2LOGwcWUIwsKyQUC+dv//j1mxp+f0bC9Wdq469895Z17NjKbR+J3C+ChmqqiNHZmTP04/1eY+nZ6dN1uti7PLWqrmVbNlXdi27bRPP19VJpUpX9zrjtV1v3q9zk3rvHp9tz7oN63BEN6Nxv2+X1Hz28n5BAXh/XAYgda1ix0CG5XI05uWNW0DJ45UotYoJA+zPytomue9gdV5nM1mUwKs1mAUJeOmdfFdR5pnI4z93vX1Y6dH015vZJMvXdsO59p3WESQwCd3afuQgdB1V9njwH8iRNN/5hzDgFNCoEMYI066Jr1Wd7HOpyeaXMUKJrRQwcoNo0FC283uMAqWrcH/V2luPYS8pGCMlZeMU8pxfxGSSdPGmaZKEaA1StPUCdiGyYKjGMOs2Q0h0oA7VR9eDJpu6snNZqOyTQJ3YQMidA+ZKEl/MOgqkpVlwSULnrBD2VYHbpPACd3haGE7VHJZHlUJLelO2zwi8JzI7rt4nXgrKGRRKqvoXoc1zF1AE2VJ+AS82I5Uj8uCUW2Fx9hzSQlcrRDEo8XQjx2S0IMeM41cUpQ9TyZ3d+PxtL+MV4RKLWWa369ymAEQp77ruiGOIcqpVtB8+XyWixytcRs+ZPAYXsAl1zpqLK2IbVeq60CK56+JSKiUjO20ib45UJaCCw/Etuvj58xLOGOGfvwPRZ5vNoWUOQjDKFbGUqo35hjvjxYwcgQ8Tl/jWE2YYFzba0dvwp7r8Dz1FzgRTKxyyehbhQ1nbgkhUmSx28dxFEjGBZOiyqdlUFnMZx0XLyMbIMjLkjMhqixVo9yG1uwePqzXCCIhjwvk9aUKab7Br45H3/+aZnmupuJyIwGoYmvjoDqFodHfnXuxf5+8lfE4o9oG+Fdyx1kpooUbi5V14yZx94lVUlT/i9FQM09ogPx+5HGP6Gf/Z75cbY2SJTCgpeQ1jgizkMxoMMnpYVPWOT5uJ3v19Rtbeah5doBlctSpe66YV4hWdPK/3O2y/VBpq/3CvSzbdwBWmN5fuG/PaRsDVOPxfug94wyDVVAbvLWzeYq8YFs3VUMgG+RJsq99OKpPOVedyj9wcV5udtsPHrkfOHB/4/gH71GT9+HkzB0AAAAldEVYdGRhdGU6Y3JlYXRlADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDAKo85PAAAAJXRFWHRkYXRlOm1vZGlmeQAyMDI2LTEyLTI5VDE4OjQ5OjQ2KzAwOjAwe/528wAAACh0RVh0ZGF0ZTp0aW1lc3RhbXAAMjAyNi0xMi0yOVQxODo1MzozNCswMDowMGcdABUAAAAASUVORK5CYII=', 'skull': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAEOUExURQkSGwILGCcnImpULXBkRhUYGOW6ZFBIMsiYRLGSVRwfHzQpGdiqU5B2RR8hH7uSRZRiGaZ7NAcHBvTJbLeFNWdGFlhFJYZZGSgiGPjZhoNPCPbTebeMRDcrGNekSZVwNCEcFHxiNMKMNapyHEg0FoljKNiiPKBtIrmDLUU7KeW2Wt2wVc6VMlY8Fqh1KPnPaPLLc+/BXRcSCjolCf/ijuzCZnVMFPzppseTO4BbJNKeQ/zjmOOvTphpI7J9K/vutf7wsf74xfPZkdzJlHdXJf//z8+vaj8tE6yAOHtRF18+EKeERlg2CWM8CUQrCUswCuvGdC8cA8ygUBQOBCUZCJ9/RZ+KYMWbUHFECF1CGR/iObgAAAAHdElNRQfqDB0SNSMDfDTdAAADW0lEQVRIx82WX3uaSBTGnbZDcKURcEYkGkTU4OIytfgHAo4mqbUQEWOkjfn+X2Qnu73JxQp4tefCZ3gef7zv4RwOp1Q6EaB0Znw4kwQfP51JQu7iPBLw5cIggH+UQEXgYWHy8yUoVTkRFhW8kOQP1RrCRQVBXWlwqnTVAKWCmrBRbbauGuxQLyAKriGoa4J4BSEstfXcJLjogAoyeLHbA8x0NbdZWL0G/RsT8d1B508ApHZeSX1QAdgwDGto/GV1gG3klhT7AIoiufkyEr5q0Dbze8U9AJ1xtzlpTruN2XX+5wpY+SoVUXWbBrtFbqwELutt5HV5VyXKrV2gXetIs0ZTS1U13/c9Us8pB/uGz6mTSRDUas3RdG6Q2zyi4JIuBEt13eWdG7huMLI0Qvp58uwTNJyqwfL+/uHb/Z2rTgWP0lW2YF2kSBup7nL5fV2+dwO1NjQIpT+yzEKFEuJzo8C9W0rth0BVLW1AqTLLMAt6DKQDj2tOgnLYbjdZip6pUCWqZEjixwiJxNOs2hq3NnF5KjCjymC27Z0GIY4fPUQ9bTj/usG4bd1o3kI0URLj0071KE4835tPWW5z3BPm09rQW3jhOAts4F0icCNr+BQEU7qyHlxLE6whnyQ2PA0+7vs1NZjUkDGqobDZ5AfWRB1Zqz0+Deq7nvXcx6vQExes7tpA8au3eMXzu93pesCdbSSyLB8SRVTimP3sDuwyIfE4owESHDnOwXFkZ7yTwl2Sys5bRHFWHR1MUuffmD09Kb+51LSz2ly+5cfpGyrbxHVNW2bqaTrmo6xe/YiEn/t9ekjZ4ddnZK7YMd1v+Iy3GVQMw+PWm/6vNSe8yHJ/oAk/O5s1R8iicVITxlTzBf+lzPNaRz70EAmrvOB7npJRDkaa9Bhvt9tBiyV3oOYujrdHRYwzUmS9c4xTmNrUlA69V3klRrED9fiYPXWADtlUHVNSXUkbHIqzPfvwwDxfLPD2n4QiQfMQm42zf1om52gFEJNni3viBC3Mzu6d3TiStGeOQwaNsh7ne1BRWrQVhpJCoqwx9Z60lRdqPb/4VDpmDsb3odNXyvMKFp1CGNPEegMtUt0uvOiwfYOKJVh0s3qrHFixveqc7RG8Fvb5G6xkjYv/NFt85/xfxt9m/YQrhSA3dgAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMAqjzk8AAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDB7/nbzAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTEyLTI5VDE4OjUzOjM0KzAwOjAwZx0AFQAAAABJRU5ErkJggg==', 'leaf': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD5UExURQkSGwELGB0jJjg6NlVTQ3BoTygpJa6bbdGsZeS0WOa6Y+zDadm+gJWBVdSnU9KcQuKsTvPIcN7AghIaItaiScmaSLaUVKmHSJZ4Qox0SP/ikvTXir2TSKF9QnZWJUgvDjkjBkYpBDYcAFY1CWlMIcKMN0M6J5FtNWhGFlY6FGA+EmhCDHZKDWM+CpZpJoJtQq2DPDYpFSkjGCMdFBUXF4prNrJ8K4hiKoRcI8iUPmxZNkUyFntTGn1QDp1wK5pzNYVZGTYyJXNMFYhXFLWHOlNILicZB5NiG8SeUFxCG6FtIqh3Kqd8NY5gHXpiODcqFrKKSb2HLhsTCXPpsS4AAAAHdElNRQfqDB0SNSMDfDTdAAAC5UlEQVRIx92W23aaQBSGHROJaOMhETVqYWA0zmSUKExEIwXEU4wYU9//YYombdpGQVy96r8WF8B8/Jt9GIjF/rXAuyJT8bPzRCJxfhaPAAPAJS6SfGqr9JeLBHckCs4uk5lsNpfied4/8vmry/gRJLhOZAqCUCyVb25KF1eVSjWdSifPQ0nAFbO1r6IEZcWXjOqlapUXGnwihAS3QraJIZQRIne01UYyJMVUQVUL9yCE62AodzWd+eoS2qIUyQ98z+gPHgNIwA1UGeof2WVD8xtCSjNr2U5jFEB2VB/7/T5grkvbcke1XdU+bChakH26ao5d5E5Ms9+bHrAEnDXbc5U57h3tmKY1Nw4aDvc9EgznjqtSW6WqttcSaGR/KEydO05z4tLx8MCCg5HMzc6TSaiziDYroP68LBi2R8c4GPx7FsCiJ5DZzF21cCA2upn+OQygPhChS8iqRYJDqwlCYrue4955ryZjk2KnLQX3aznj5V58Z+F2tw6sCyLpi3e2ibrB4EP+adlj02zjrVOA10HGa7OkIqoHg6McbzlaZzLYZR88CkYmzTdUF6Gw9E8nPVdbTb7ruxM+mSyJWFTddjesGoCtTd189l8RgJd88gUqUFHCDK/j08fpNdBEvEtsMV+WFdjVNZlSFsRxZUHIFSYjoPp9yd2nnogia9tH6K3gzMSYV6h5SzW2WANm8Q9QltgOYCxst2K+o/dM1gQMl6JEIIsdKaDZjSUmogpcj2Blcyy326IYAPoSuy4eSlKUSdrVfeMYpaLV6kbg3rSeVNLLcVizfDYdNvgShvrRqfkptrL82Z1F/KxuDelGrB9fig9wDetNNIvM+SKvhhyhhr8ctf4rPiHSWGxo2OSUSBnuNCU9OgfWho1nJ0W6MAg8JVJiG1A7IdKF2KzDE15RHFSqSxS5iqBLsWdb427kRmXSqmZCiUTl/HabCz2qnFB/hvyfm+iRbnc6BDcncNtNJ+qf8f+pH2unaT0Fe/Q1AAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI5VDE4OjQ5OjQ2KzAwOjAwCqPOTwAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMHv+dvMAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTItMjlUMTg6NTM6MzQrMDA6MDBnHQAVAAAAAElFTkSuQmCC', 'daggers': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD5UExURQkSGwILFyYiGamMVLeVVnlhNSUmI2hZN9CuaFlJKhUXGKV1KsmjWdzBfuzCbIliKOi8ZfTVi66BNkYzFT4xG3NJDZVvMcWZSCIdE9mpUaV7N3JMFVc2CS0gDWI8CJlzNoloMzcrFoRdIqiFR2hHFzclCkIrCWdBDVtBG3FXLGRKIygbCpl6Q0kxDaJ9QkQ7KXhXJ1U7FXFlR1BPQLSLRpiBUOe2WjY0KtirVrmSSwwJCJZpJHhSGrCXYg0XIBoSB+bEeB0gHsmeTIdaGBwiJLB+LrmIN4d3UfPGaMSPOk1IN/HLdrWoe/7ikJJiHfrUfeCtTo5gHIhWDs6hSm0AAAAHdElNRQfqDB0SNSMDfDTdAAADMUlEQVRIx+2W22KiSBCGaQ9RkRE8IKdGQLpBRQxkHaLCTjISiRMnmej7P8xANNmNC6gXe7VbdxT19V9d1V1AEP8dA4AAp4OSsCNXoVgqX50CK6Vq7Ygk69SXRr2Qi5E006Ra7U8k6LBdrsV2crPl2bogSvCzU4ZsT1G1XMVCX2chwkdpQMMcDEd5iqCt1kwDWkcxPMbWUB/mcfpYsww5Ze+yrYhapiapTgYymbokKSNlcp1Z0pJj8Fllw65OH16+K793fCQOsUVmgIRsdycOmURf3Vy9EeCPG5AcqrY4RTiTI0hs18pDkrj+WvWE64QcNxjq5pZoO0Mb80S28RbSp/rX2QxZSIn1ai2MVWaul0qOZRF5hnt6UVHmeEEALc6sQwJiMZz641KQk2hiVj+o/qk7i28fnm/E3VS/bwVmLgfKksRNFST/dX3Ad9xtLUMYZrc4bkHZDySI9JGrflyxSstVRAiRFN5mkCR40Fe+H/SDuTqIyoeoBy8acLQUSGFYr4G0fYLH4nxlW3d32HbEkcId+vi4FlURyrFfliJFTyPrP+jk5JOyZblqVygmIHjaMBMFW1bSw0V7tUq76kEkv4mQhmaoYsTcxIk9fFlTumvg/SVc9OspikCL+D0ouTZWuVnjCYCfz5uSiw20nxeARmn1Ae5hnAxC08ZjxquSj8/NJjJcKdhnWJDSD8F7zcAgbopZFaJic/M8hijsk6cn554crfo9Z6ncb5pFKL3453IJWe/D0f36FwWl8AIuIV9gcb2ummbo8xdwsdnjzWvDMQO/cBkHbhmPoXuBb1zGEQQlzCa9YGvD9kUkePSEuRnQth2It5fU5mnjUcikXQtFP/QLBMkqwzho61rQUDiuAsgzufguNRRz6wJSYuF0uTz53fyoaMPTTX8Qj9NCyCJK0M/dZWlNoS16W0PbsrQgPJ1Fgoo3c0J0eNBeWPF1fl5lKEbdBR/LdEKW8ypnSILKWt9Jf3vubEOBO6Ou32fLHfq0UmfXPUMSlJnt0dAG2o6jTu+wuoL/WEwLX2snJEFlCVO8Vv1kYedu6iDjo/xeglrGHwvQ1HzBzH8rUOCJ/+1ft99DzGCB7qEKmAAAACV0RVh0ZGF0ZTpjcmVhdGUAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMAqjzk8AAAAldEVYdGRhdGU6bW9kaWZ5ADIwMjYtMTItMjlUMTg6NDk6NDYrMDA6MDB7/nbzAAAAKHRFWHRkYXRlOnRpbWVzdGFtcAAyMDI2LTEyLTI5VDE4OjUzOjM0KzAwOjAwZx0AFQAAAABJRU5ErkJggg==', 'rune': 'iVBORw0KGgoAAAANSUhEUgAAADgAAAA4CAMAAACfWMssAAAAIGNIUk0AAHomAACAhAAA+gAAAIDoAAB1MAAA6mAAADqYAAAXcJy6UTwAAAD8UExURQkSGwILFzg1KRwhJauNThUXGAMEDWhSKue8aygiGdCtZ8WcUXtUGod1StSpUEgrCLiINzwwHFZKLPHMeVU8FYpkJ4xoMiQdE5h0NvXWhhQQDGRaRDgrFsaWQ6KTZyccDEc1GCcoJDslCf7vrnBHCWdHF6V7NUY7JJl8SohUBv3lmHVHBIZZFtrIjVk0A1hEG6p2GXVNEpdlFnhZJv3jifHNbvnXePjOVah3Jee3TbB3EsmZObZ3BmU7BKRoBLeJMMqMEEwuCJRpJdqmNcF+ANWYFJtjB4hVDMyWL5VbBOexMPG0JXdgLP7jb+anF/bDOruMHnU+APXHRoBbH8ye2iIAAAAHdElNRQfqDB0SNSMDfDTdAAADM0lEQVRIx+2WXZOaWBCGTxvOYXAUUXQUog5+RyEg+AUjOowGIs6qs+7//y/bbm0uUjUZwarcpS8sqOLhdL/9diMhvyPgVjBz43mfuJs4yvg74bZks/e5G0DK8mJBKqYmKSvJZVaRKKEpuYz8wKAq1SAdyUrKg/rpM9QbNYDkJJD8XUVlzewjaA2ulZiEFvfQVqHV4bqECr3+IKFCIPACA8qanS9DZIDySbWliFH2edT5ohsXVfEuGQcCPki/ImjmLCxQSKoN5fHQ5khBsDcWCBQzieShwA8AMiNF6XCm7Uww0UmyRDMco9CcKrPObGgbThHAmlw/EsXgNAKluSLLnYVrGDbqQ6TBNZIS1uwzSkVPlpVp48k0bMcC0JbCxyRK3xTbBPKeOBvN5pLfNQ3DEQirND4iKQXC3a2wSuRkeT5drh2zazg5QgRXyvzS7hS1zN4ZVUI4b3ZvP89Hy3Xg6F3nSQPy8izxv1heAK28nDUKOBmz+42uL7eK+C3cRsPheIySfe83aqV30VY+K3PmIz4j7uJhPN55z7v9697H2P6FzWxPuEZ/8F6mxRcztyniheFud36wHcfr3WFxPJ62bhnr29R6hbrwfq5VcyMh2TbLta33FvtBuJ/OxYq5QlX60grlfrfKi7MLzkYltPtSMKXAD4/H/aK/MvUyAV4yqx86oO1aQDTdfOntw/3ptGj8retDCnVppX5sHdDcKh7ZXZnPr+fD+WyjTmWAinGFQ9LOAZSH3ZWxWMwP0iqKIgpF9ypHiIoWo99jO/YO03msRwF6taJdXx4UtB4O0lpfPymdRrwOnnCSc0kmmRIbTeBEke911rF/RLF6QiIQ6kUC5SAK92Ic+W/4FivpltPwZxyEp93aDxGq15Mu1irOpfUanrd++Ib3ibecQNHTgH30gtfLevxvXSYCL2sOtNPCO+7IZZNrCUsEOqllCHCH/bEEhO8naOKPhoC1tGBwOAeE1KRqiu8cukDSGHew2IOkpuAuZM9VMyKU+4+pOAzIGURQcfZTcthMt854g6XELmQvR92knvkpqpt/jBuwS5XLxB38GdTctML8DwrGjX9Y6W2Z/gnyL6VLYgXXmDacAAAAJXRFWHRkYXRlOmNyZWF0ZQAyMDI2LTEyLTI5VDE4OjQ5OjQ2KzAwOjAwCqPOTwAAACV0RVh0ZGF0ZTptb2RpZnkAMjAyNi0xMi0yOVQxODo0OTo0NiswMDowMHv+dvMAAAAodEVYdGRhdGU6dGltZXN0YW1wADIwMjYtMTItMjlUMTg6NTM6MzQrMDA6MDBnHQAVAAAAAElFTkSuQmCC'}
@@ -28,7 +43,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.3.1")
+        self.title("PoE II · Build Manager 1.4")
         if os.name=="nt":
             try:
                 import ctypes
@@ -42,6 +57,11 @@ class App(tk.Tk):
         self.geometry(f"{w}x{h}");self.minsize(min(900,w),min(560,h))
         self.configure(bg=BG);self.option_add("*Font",("Segoe UI",10))
         self.manager=Manager()
+        self.theme=self.manager.preference("theme","gold")
+        if self.theme not in THEMES:self.theme="gold"
+        apply_palette(self.theme)
+        self.cleanup_results=queue.Queue();self.cleanup_running=False;self.last_cleanup=None
+        self.cover_key=None;self.hero_cover=None
         self.install_dir=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
         self.update_state="idle";self.update_revision="";self.update_manual=False
         self.update_results=queue.Queue()
@@ -50,7 +70,7 @@ class App(tk.Tk):
         self.view=self.manager.preference("view","cards")
         if self.view not in ("cards","list"):self.view="cards"
         self.group_sort=self.manager.preference("group_sort","name")
-        if self.group_sort not in ("name","recent","progress"):self.group_sort="name"
+        if self.group_sort not in ("name","recent","progress","used"):self.group_sort="name"
         self.sidebar_visible=True;self.group=None;self.names=[];self.all_names=[];self.card_selected=set();self.card_anchor=None
         self.dnd=False
         try:
@@ -66,19 +86,25 @@ class App(tk.Tk):
                 self.small_images[key]=img.subsample(2,2)
             except tk.TclError:pass
         self.style=ttk.Style(self);self.style.theme_use("clam")
+        self.configure_styles()
+        groups=self.manager.groups();self.group=groups[0] if groups else None
+        self.render()
+        self.after_idle(lambda:self.dark_title(self))
+        if os.name=="nt":
+            self.after(1200,self.start_update_check)
+            if getattr(sys,"frozen",False):self.after(1800,self.start_cleanup)
+
+    def configure_styles(self):
         self.style.configure("Slim.Vertical.TScrollbar",background="#353B46",troughcolor=DEEP,bordercolor=DEEP,lightcolor="#353B46",darkcolor="#353B46",arrowcolor=MUTED,arrowsize=9,borderwidth=0)
         self.style.map("Slim.Vertical.TScrollbar",background=[("active","#525966"),("pressed","#626A77")])
         self.style.layout("Clean.Treeview",[("Treeview.treearea",{"sticky":"nswe"})])
         self.style.configure("Clean.Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
-        self.style.map("Clean.Treeview",background=[("selected","#3C3223")],foreground=[("selected",GOLD)])
+        self.style.map("Clean.Treeview",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
         self.style.configure("Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
-        self.style.map("Treeview",background=[("selected","#3C3223")],foreground=[("selected",GOLD)])
+        self.style.map("Treeview",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
         self.style.configure("TCombobox",fieldbackground=TILE,background=TILE,foreground=TEXT,arrowcolor=GOLD,bordercolor=BORDER,padding=6)
         self.style.map("TCombobox",fieldbackground=[("readonly",TILE)],foreground=[("readonly",TEXT)])
-        groups=self.manager.groups();self.group=groups[0] if groups else None
-        self.render()
-        self.after_idle(lambda:self.dark_title(self))
-        if os.name=="nt":self.after(1200,self.start_update_check)
+        self.style.configure("Build.Horizontal.TProgressbar",troughcolor=DEEP,background=GOLD,bordercolor=DEEP,lightcolor=GOLD,darkcolor=GOLD,thickness=7)
 
     def paint_update_button(self):
         if not hasattr(self,"update_button"):return
@@ -156,7 +182,7 @@ class App(tk.Tk):
         return tk.Label(parent,text=text,font=("Segoe UI",size,"bold" if bold else "normal"),fg=color,bg=bg,**kw)
     def button(self,parent,text,command,primary=False,group=False,**kw):
         b=tk.Button(parent,text=text,command=command,bg=GOLD if primary else TILE,fg=BG if primary else TEXT,
-                    activebackground="#F2D292" if primary else BORDER,activeforeground=BG if primary else TEXT,
+                    activebackground=ACCENT_LIGHT if primary else BORDER,activeforeground=BG if primary else TEXT,
                     disabledforeground="#646B76",relief="flat",bd=0,padx=12,pady=8,cursor="hand2",font=("Segoe UI",10,"bold" if primary else "normal"),**kw)
         if group:self.group_controls.append(b)
         return b
@@ -259,7 +285,7 @@ class App(tk.Tk):
         brand=tk.Frame(header,bg=BG);brand.pack(side="left")
         if "rune" in self.small_images:tk.Label(brand,image=self.small_images["rune"],bg=BG).pack(side="left",padx=(0,10))
         self.text(brand,"Build Manager",21,TEXT,BG,True).pack(side="left")
-        self.text(brand,"1.3.1",9,GOLD,BG).pack(side="left",padx=10)
+        self.text(brand,"1.4",9,GOLD,BG).pack(side="left",padx=10)
         self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(6,0))
         self.update_button=self.button(header,self.l("Actualizaciones","Updates"),self.update_clicked)
         self.update_button.pack(side="right",padx=(6,0))
@@ -288,7 +314,7 @@ class App(tk.Tk):
         self.build_filter_buttons=[]
         for i,name in enumerate((self.l("Todas","All"),self.l("★ Favoritas","★ Favorites"))):
             b=self.button(modes,name,lambda i=i:self.set_group_filter(i));b.pack(side="left",fill="x",expand=True,padx=(0,4 if i==0 else 0));self.build_filter_buttons.append(b)
-        self.sort_combo=self.combo(self.side_filters,[self.l("Nombre A–Z","Name A–Z"),self.l("Recientes","Recent"),self.l("Progreso","Progress")],("name","recent","progress").index(self.group_sort),self.change_sort)
+        self.sort_combo=self.combo(self.side_filters,[self.l("Nombre A–Z","Name A–Z"),self.l("Recientes","Recent"),self.l("Progreso","Progress"),self.l("Último uso","Last used")],("name","recent","progress","used").index(self.group_sort),self.change_sort)
         self.sort_combo.pack(fill="x",pady=(0,8))
         self.tree_frame=tk.Frame(self.sidebar,bg=SIDE);self.tree_frame.pack(fill="both",expand=True)
         scroll=ttk.Scrollbar(self.tree_frame,orient="vertical",style="Slim.Vertical.TScrollbar")
@@ -318,6 +344,10 @@ class App(tk.Tk):
         details=tk.Frame(hero,bg=PANEL);details.pack(side="left",fill="x",expand=True)
         self.heading=self.text(details,"",21,TEXT,PANEL,True,anchor="w",wraplength=325,justify="left");self.heading.pack(fill="x")
         self.count=self.text(details,"",10,MUTED,PANEL,anchor="w");self.count.pack(fill="x",pady=(4,0))
+        progress_row=tk.Frame(details,bg=PANEL);progress_row.pack(fill="x",pady=(5,0))
+        self.progress_bar=ttk.Progressbar(progress_row,style="Build.Horizontal.TProgressbar",maximum=100,length=105)
+        self.progress_bar.pack(side="left")
+        self.progress_label=self.text(progress_row,"",9,GOLD,PANEL);self.progress_label.pack(side="left",padx=7)
         self.favorite_button=self.button(hero,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(side="right")
         self.button(hero,self.l("Detalles","Details"),self.show_details,group=True).pack(side="right",padx=(0,7))
         imports=tk.Frame(self.work,bg=PANEL);imports.pack(fill="x",pady=(0,12))
@@ -339,7 +369,7 @@ class App(tk.Tk):
         self.list_frame=tk.Frame(self.host,bg=DEEP)
         scrollbar=ttk.Scrollbar(self.list_frame,orient="vertical",style="Slim.Vertical.TScrollbar")
         self.listbox=tk.Listbox(self.list_frame,bg=DEEP,fg=TEXT,selectmode="extended",
-            selectbackground="#58482D",selectforeground="#FFE0A0",highlightthickness=0,relief="flat",font=("Segoe UI",11),exportselection=False,activestyle="none",bd=0)
+            selectbackground=SELECT,selectforeground=GOLD,highlightthickness=0,relief="flat",font=("Segoe UI",11),exportselection=False,activestyle="none",bd=0)
         self.listbox.pack(fill="both",expand=True);scrollbar.config(command=self.listbox.yview)
         self.listbox.config(yscrollcommand=lambda a,b:self.autoscroll(scrollbar,a,b,self.listbox))
         self.listbox.bind("<Double-Button-1>",self.list_details)
@@ -379,7 +409,7 @@ class App(tk.Tk):
         elif not visible and scroll.winfo_manager():scroll.pack_forget()
     def paint_segments(self,buttons,index):
         for i,b in enumerate(buttons):
-            b.config(bg="#403322" if i==index else TILE,fg=GOLD if i==index else MUTED)
+            b.config(bg=SELECT if i==index else TILE,fg=GOLD if i==index else MUTED)
     def update_selection(self):
         if not hasattr(self,"selection_status"):return
         n=len(self.selected())
@@ -482,7 +512,10 @@ class App(tk.Tk):
             self.welcome_copy.config(text=self.l("Cambia el filtro o crea una build nueva.","Change the filter or create a new build.") if filtered else self.l("Ponle un nombre a tu build e importa los archivos de tu guía.","Name your build and import its guide files."))
             self.welcome_example.config(text="" if filtered else self.l("Ej.: Mercenario de granadas","e.g. Grenade Mercenary"))
         key=self.profile_icon(self.group)
-        self.hero_icon.config(image=self.images.get(key,""))
+        cover=self.manager.profile(self.group)["cover"] if self.group else ""
+        if self.cover_key!=cover:
+            self.cover_key=cover;self.hero_cover=self.make_cover(cover)
+        self.hero_icon.config(image=self.hero_cover or self.images.get(key,""))
         self.heading.config(text=self.group.replace("/","  /  ") if self.group else self.l("Tu biblioteca","Your library"))
         self.favorite_button.config(text=self.l("★ Favorita","★ Favorite") if self.group in self.manager.favorites() else self.l("☆ Favorita","☆ Favorite"))
         self.refresh_files()
@@ -500,7 +533,11 @@ class App(tk.Tk):
         if self.group:
             profile=self.manager.profile(self.group)
             done=len(profile["progress"])
-            if done:self.count.config(text=self.count.cget("text")+f"  ·  {done}/{len(PROGRESS_STAGES)} "+self.l("etapas","stages"))
+            percent=round(progress_fraction(profile["progress"])*100)
+            self.progress_bar.config(value=percent)
+            self.progress_label.config(text=f"{percent}%  ·  {done}/{len(PROGRESS_STAGES)} "+self.l("etapas","stages"))
+        else:
+            self.progress_bar.config(value=0);self.progress_label.config(text="")
         self.listbox.delete(0,"end")
         for idx,name in enumerate(self.names):
             status=self.statuses.get(name,"")
@@ -538,8 +575,8 @@ class App(tk.Tk):
             key=self.profile_icon(self.group)
             attrs={"image":self.images[key],"compound":"left"} if key in self.images else {}
             b=tk.Button(self.card_inner,text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(status),
-                       command=lambda n=name:self.toggle_card(n),bg="#3B3022" if selected else TILE,fg=GOLD if selected else GREEN if status=="activa" else GOLD if status=="externa" else TEXT,
-                       activebackground="#3B3022",activeforeground=GOLD,anchor="w",justify="left",relief="flat",bd=0,padx=12,pady=12,wraplength=wrap,cursor="hand2",
+                       command=lambda n=name:self.toggle_card(n),bg=SELECT if selected else TILE,fg=GOLD if selected else GREEN if status=="activa" else GOLD if status=="externa" else TEXT,
+                       activebackground=SELECT,activeforeground=GOLD,anchor="w",justify="left",relief="flat",bd=0,padx=12,pady=12,wraplength=wrap,cursor="hand2",
                        font=("Segoe UI",10),**attrs)
             b.grid(row=i//columns,column=i%columns,padx=5,pady=5,sticky="nsew",ipady=2);self.card_buttons[name]=b
             b.bind("<MouseWheel>",self.scroll_cards)
@@ -551,17 +588,25 @@ class App(tk.Tk):
         b=self.card_buttons.get(name)
         if b:
             selected=name in self.card_selected
-            b.config(text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(self.statuses.get(name,"")),bg="#3B3022" if selected else TILE,fg=GOLD if selected else GREEN if self.statuses.get(name)=="activa" else GOLD if self.statuses.get(name)=="externa" else TEXT)
+            b.config(text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(self.statuses.get(name,"")),bg=SELECT if selected else TILE,fg=GOLD if selected else GREEN if self.statuses.get(name)=="activa" else GOLD if self.statuses.get(name)=="externa" else TEXT)
         self.update_selection()
     def selected(self):
         if self.view=="cards":return [n for n in self.names if n in self.card_selected]
         return [self.names[i] for i in self.listbox.curselection() if i<len(self.names)] if hasattr(self,"listbox") else []
+    def make_cover(self,encoded,max_width=105,max_height=62):
+        if not encoded:return None
+        try:
+            img=tk.PhotoImage(data=encoded,format="png",master=self)
+            factor=max(1,math.ceil(img.width()/max_width),math.ceil(img.height()/max_height))
+            return img.subsample(factor,factor) if factor>1 else img
+        except (tk.TclError,TypeError):return None
+
     def profile_icon(self,group):
         chosen=self.manager.profile(group)["icon"] if group else "auto"
         return icon_key(group or "") if chosen=="auto" or chosen not in self.images else chosen
 
     def change_sort(self,index):
-        self.group_sort=("name","recent","progress")[index]
+        self.group_sort=("name","recent","progress","used")[index]
         self.manager.set_preference("group_sort",self.group_sort)
         self.safely(self.apply_group_filter)
 
@@ -594,14 +639,23 @@ class App(tk.Tk):
         dlg=self.modal_window(self.l("Detalles de la build","Build details"),width)
         dlg.resizable(True,True)
         top=tk.Frame(dlg,bg=PANEL,padx=22,pady=14);top.pack(fill="x")
-        tk.Label(top,bg=PANEL,image=self.images.get(self.profile_icon(group),"")).pack(side="left",padx=(0,12))
+        cover_value=[profile["cover"]]
+        cover_preview=tk.Label(top,bg=PANEL)
+        cover_preview.pack(side="left",padx=(0,12))
+        def refresh_cover():
+            image=self.make_cover(cover_value[0]) or self.images.get(self.profile_icon(group),"")
+            cover_preview.config(image=image);cover_preview.image=image
+        refresh_cover()
         top_name=tk.Frame(top,bg=PANEL);top_name.pack(side="left",fill="x",expand=True)
         self.text(top_name,group,19,TEXT,PANEL,True,anchor="w",wraplength=width-130,justify="left").pack(fill="x")
         self.text(top_name,self.l("Guía, archivos y progreso personal","Guide, files and personal progress"),10,MUTED,PANEL,anchor="w").pack(fill="x",pady=(3,0))
+        last=self.manager.recent_groups().get(group)
+        if last:
+            self.text(top_name,self.l("Última activación: ","Last activation: ")+datetime.fromtimestamp(last).strftime("%d/%m/%Y · %H:%M"),9,GOLD,PANEL,anchor="w").pack(fill="x",pady=(2,0))
         body=tk.Frame(dlg,bg=PANEL,padx=22);body.pack(fill="both",expand=True)
         self.style.configure("Details.TNotebook",background=PANEL,borderwidth=0)
         self.style.configure("Details.TNotebook.Tab",background=TILE,foreground=MUTED,padding=(13,9))
-        self.style.map("Details.TNotebook.Tab",background=[("selected","#403322")],foreground=[("selected",GOLD)])
+        self.style.map("Details.TNotebook.Tab",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
         notebook=ttk.Notebook(body,style="Details.TNotebook");notebook.pack(fill="both",expand=True)
         overview=tk.Frame(notebook,bg=SIDE,padx=14,pady=12)
         items=tk.Frame(notebook,bg=SIDE,padx=14,pady=12)
@@ -645,13 +699,33 @@ class App(tk.Tk):
         picker=ttk.Combobox(fields,values=icon_labels,state="readonly",width=14)
         picker.current(PROFILE_ICONS.index(profile["icon"]) if profile["icon"] in PROFILE_ICONS else 0)
         picker.grid(row=1,column=3,sticky="ew",pady=4)
+        cover_controls=tk.Frame(personal,bg=SIDE);cover_controls.pack(fill="x",pady=(4,0))
+        def choose_cover():
+            path=filedialog.askopenfilename(parent=dlg,title=self.l("Elegir portada","Choose cover"),filetypes=[("PNG","*.png")])
+            if not path:return
+            try:
+                with open(path,"rb") as f:raw=f.read(MAX_COVER+1)
+                encoded=encode_cover(raw)
+                if self.make_cover(encoded) is None:raise ValueError(self.l("El PNG no se puede abrir.","Cannot open PNG."))
+                cover_value[0]=encoded;refresh_cover()
+            except (OSError,ValueError) as exc:self.info(self.l("Portada","Cover"),str(exc),dlg)
+        def remove_cover():
+            cover_value[0]="";refresh_cover()
+        self.button(cover_controls,self.l("Elegir portada PNG","Choose PNG cover"),choose_cover).pack(side="left")
+        self.button(cover_controls,self.l("Quitar portada","Remove cover"),remove_cover).pack(side="left",padx=6)
         self.text(personal,self.l("Progreso manual","Manual progress"),10,GOLD,SIDE,True).pack(anchor="w",pady=(7,2))
         stages=tk.Frame(personal,bg=SIDE);stages.pack(fill="x")
         for i,(label,var) in enumerate(zip(stage_labels,checks)):
             b=tk.Checkbutton(stages,text=label,variable=var,bg=SIDE,fg=TEXT,selectcolor=DEEP,activebackground=SIDE,activeforeground=GOLD,anchor="w",highlightthickness=0)
             b.grid(row=i//3,column=i%3,sticky="w",padx=(0,14))
+        local_progress=ttk.Progressbar(personal,style="Build.Horizontal.TProgressbar",maximum=100)
+        local_progress.pack(fill="x",pady=(5,0))
+        def update_local_progress(*args):
+            local_progress.config(value=round(100*sum(v.get() for v in checks)/len(checks)))
+        for var in checks:var.trace_add("write",update_local_progress)
+        update_local_progress()
         self.text(personal,self.l("Mis notas","My notes"),10,GOLD,SIDE,True).pack(anchor="w",pady=(8,4))
-        note_text=tk.Text(personal,bg=DEEP,fg=TEXT,insertbackground=TEXT,relief="flat",bd=0,wrap="word",height=5,width=45,padx=9,pady=6,font=("Segoe UI",10))
+        note_text=tk.Text(personal,bg=DEEP,fg=TEXT,insertbackground=TEXT,relief="flat",bd=0,wrap="word",height=4,width=45,padx=9,pady=6,font=("Segoe UI",10))
         note_text.insert("1.0",profile["notes"]);note_text.pack(fill="both",expand=True)
         self.text(personal,self.l("Las etiquetas se separan con comas. El enlace manual tiene prioridad.","Separate tags with commas. The manual link takes priority."),9,MUTED,SIDE).pack(anchor="w",pady=(5,0))
         def plain(value):
@@ -661,6 +735,12 @@ class App(tk.Tk):
             return ""
         def line(widget,value,tag=None):
             widget.insert("end",value+"\n",tag or ())
+        def skill_line(widget,entry,indent=""):
+            value=entry if isinstance(entry,str) else entry.get("id","") if isinstance(entry,dict) else ""
+            emblem=self.small_images.get(skill_icon_key(value if isinstance(value,str) else ""))
+            if indent:widget.insert("end",indent)
+            if emblem:widget.image_create("end",image=emblem,padx=5)
+            widget.insert("end"," "+describe(entry)+"\n")
         def describe(entry):
             if isinstance(entry,str):return plain(entry)[:800]
             if not isinstance(entry,dict):return self.l("Entrada no reconocida","Unrecognized entry")
@@ -693,10 +773,11 @@ class App(tk.Tk):
                     values=build_entries(data,key)
                     line(items_text,self.l(es,en)+f" · {len(values)}","heading")
                     for entry in values[:300]:
-                        line(items_text,"• "+describe(entry))
+                        if key=="skills":skill_line(items_text,entry)
+                        else:line(items_text,"• "+describe(entry))
                         if key=="skills" and isinstance(entry,dict):
                             supports=build_entries(entry,"support_skills")
-                            for support in supports[:30]:line(items_text,"    ↳ "+describe(support))
+                            for support in supports[:30]:skill_line(items_text,support,"    ↳ ")
                             if len(supports)>30:line(items_text,self.l("    … más soportes en el archivo.","    … more supports in the file."))
                     if len(values)>300:line(items_text,self.l("… más entradas en el archivo original.","… more entries in the original file."))
                     if not values:line(items_text,"—")
@@ -716,7 +797,7 @@ class App(tk.Tk):
         notebook.bind("<<NotebookTabChanged>>",lambda e:display_guide() if notebook.index("current")==0 else None)
         def save():
             try:
-                self.manager.save_profile(group,note_text.get("1.0","end-1c"),manual.get(),tags.get().split(","),PROFILE_ICONS[picker.current()],[s for s,v in zip(PROGRESS_STAGES,checks) if v.get()])
+                self.manager.save_profile(group,note_text.get("1.0","end-1c"),manual.get(),tags.get().split(","),PROFILE_ICONS[picker.current()],[s for s,v in zip(PROGRESS_STAGES,checks) if v.get()],cover=cover_value[0])
             except (OSError,ValueError) as exc:
                 self.info(self.l("No se pudo guardar","Unable to save"),str(exc),dlg);return
             dlg.destroy();self.safely(self.apply_group_filter)
@@ -748,7 +829,7 @@ class App(tk.Tk):
         if not targets:return self.info(self.l("Mover","Move"),self.l("Crea otra build primero.","Create another build first."))
         dialog=tk.Toplevel(self);dialog.title(self.l("Mover archivos","Move files"));dialog.configure(bg=PANEL);dialog.geometry("420x390");dialog.transient(self);dialog.grab_set();self.dark_title(dialog)
         self.text(dialog,self.l("Selecciona el destino","Select destination"),12,TEXT,PANEL,True).pack(anchor="w",padx=15,pady=12)
-        items=tk.Listbox(dialog,bg=DEEP,fg=TEXT,selectbackground="#58482D",exportselection=False);items.pack(fill="both",expand=True,padx=15)
+        items=tk.Listbox(dialog,bg=DEEP,fg=TEXT,selectbackground=SELECT,exportselection=False);items.pack(fill="both",expand=True,padx=15)
         for group in targets:items.insert("end",group)
         def move():
             if not items.curselection():return
@@ -786,7 +867,7 @@ class App(tk.Tk):
             self.text(dialog,self.l("Destino: ","Destination: ")+self.group,10,MUTED,PANEL).pack(anchor="w",padx=18,pady=(0,10))
             frame=tk.Frame(dialog,bg=PANEL);frame.pack(fill="both",expand=True,padx=18)
             scroll=ttk.Scrollbar(frame,orient="vertical");scroll.pack(side="right",fill="y")
-            items=tk.Listbox(frame,bg=DEEP,fg=TEXT,selectmode="extended",selectbackground="#58482D",exportselection=False,yscrollcommand=scroll.set);items.pack(fill="both",expand=True);scroll.config(command=items.yview)
+            items=tk.Listbox(frame,bg=DEEP,fg=TEXT,selectmode="extended",selectbackground=SELECT,exportselection=False,yscrollcommand=scroll.set);items.pack(fill="both",expand=True);scroll.config(command=items.yview)
             for path in paths:items.insert("end",path.name)
             items.selection_set(0,"end");archive=tk.BooleanVar(value=False)
             tk.Checkbutton(dialog,text=self.l("Retirar originales del juego después de guardar un respaldo","Remove originals from game after making a backup"),variable=archive,bg=PANEL,fg=TEXT,selectcolor=SIDE,activebackground=PANEL,activeforeground=TEXT,anchor="w").pack(fill="x",padx=18,pady=(10,2))
@@ -812,7 +893,7 @@ class App(tk.Tk):
         if not names:return self.info(self.l("Activar","Activate"),self.l("Selecciona al menos un archivo.","Select at least one file."))
         if not self.ensure_game():return
         def action():
-            preserved=self.manager.activate(self.group,names);self.refresh()
+            preserved=self.manager.activate(self.group,names);self.refresh_groups();self.refresh()
             n=len(names)-len(self.manager.last_activation_skipped)
             msg=self.l(f"{n} copias nuevas activadas. Abre el árbol de pasivas (P).",f"{n} new copies activated. Open the passive skill tree (P).")
             if self.manager.last_activation_skipped:msg+=self.l("\n\nNo se han duplicado: ","\n\nDuplicates skipped: ")+", ".join(self.manager.last_activation_skipped)
@@ -834,9 +915,76 @@ class App(tk.Tk):
         if not names:return
         if self.confirm(self.l("Eliminar","Delete"),self.l(f"¿Mover {len(names)} archivos a la papelera? Las copias activas no se modifican hasta desactivar.",f"Move {len(names)} files to the app trash? Active copies remain until deactivated."),parent=self):
             self.safely(lambda:([self.manager.remove(self.group,n) for n in names],self.refresh()))
+    def choose_game(self,parent):
+        path=filedialog.askdirectory(parent=parent,title=self.l("Selecciona BuildPlanner","Select BuildPlanner"),initialdir=str(self.manager.game if self.manager.game.exists() else Path.home()))
+        if path:
+            try:self.manager.set_game(path);self.refresh();return True
+            except (ValueError,OSError) as exc:self.info(self.l("Ruta no válida","Invalid path"),str(exc),parent)
+        return False
+
+    def start_cleanup(self):
+        if self.cleanup_running:return
+        self.cleanup_running=True
+        def worker():
+            try:result=clean_generated_files(self.install_dir)
+            except Exception as exc:result=([],0,[str(exc)])
+            self.cleanup_results.put(result)
+        threading.Thread(target=worker,daemon=True).start()
+        self.after(200,self.poll_cleanup)
+
+    def poll_cleanup(self):
+        try:self.last_cleanup=self.cleanup_results.get_nowait()
+        except queue.Empty:
+            self.after(200,self.poll_cleanup);return
+        self.cleanup_running=False
+
     def settings(self):
-        path=filedialog.askdirectory(parent=self,title=self.l("Selecciona BuildPlanner","Select BuildPlanner"),initialdir=str(self.manager.game if self.manager.game.exists() else Path.home()))
-        if path:self.safely(lambda:(self.manager.set_game(path),self.refresh()))
+        dlg=self.modal_window(self.l("Configuración","Settings"),min(580,self.winfo_screenwidth()-40))
+        content=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);content.pack(fill="both",expand=True)
+        self.text(content,self.l("Configuración","Settings"),20,TEXT,PANEL,True).pack(anchor="w")
+        self.text(content,"BuildPlanner",11,GOLD,PANEL,True).pack(anchor="w",pady=(16,4))
+        path_label=self.text(content,str(self.manager.game),10,MUTED,PANEL,wraplength=485,justify="left",anchor="w")
+        path_label.pack(fill="x")
+        def choose():
+            if self.choose_game(dlg):path_label.config(text=str(self.manager.game))
+        self.button(content,self.l("Cambiar carpeta","Change folder"),choose).pack(anchor="w",pady=(7,0))
+        self.text(content,self.l("Tema de color","Color theme"),11,GOLD,PANEL,True).pack(anchor="w",pady=(18,7))
+        colors=tk.Frame(content,bg=PANEL);colors.pack(fill="x")
+        choices=(self.l("Dorado","Gold"),self.l("Esmeralda","Emerald"),self.l("Violeta","Violet"),self.l("Carmesí","Crimson"))
+        def set_theme(theme):
+            self.theme=theme;self.manager.set_preference("theme",theme)
+            dlg.destroy();apply_palette(theme);self.configure_styles();self.render()
+        for theme,label in zip(THEMES,choices):
+            b=tk.Button(colors,text=("✓ " if self.theme==theme else "")+label,fg=BG,bg=PALETTES[theme][0],activebackground=PALETTES[theme][2],relief="flat",padx=9,pady=8,command=lambda t=theme:set_theme(t))
+            b.pack(side="left",fill="x",expand=True,padx=(0,4))
+        self.text(content,self.l("Almacenamiento","Storage"),11,GOLD,PANEL,True).pack(anchor="w",pady=(18,4))
+        self.text(content,self.l("Los archivos de compilación se limpian automáticamente. Las copias únicas de recuperación no se borran.","Compiler files are cleaned automatically. Unique recovery copies are not deleted."),10,MUTED,PANEL,wraplength=480,justify="left").pack(anchor="w")
+        if self.last_cleanup:
+            paths,size,errors=self.last_cleanup
+            self.text(content,self.l(f"Última limpieza: {len(paths)} elementos · {size/1048576:.1f} MB",f"Last cleanup: {len(paths)} items · {size/1048576:.1f} MB"),10,GREEN,PANEL).pack(anchor="w",pady=4)
+        def clean():
+            if self.cleanup_running:
+                self.info(self.l("Limpieza","Cleanup"),self.l("La limpieza automática está en curso. Inténtalo en un momento.","Automatic cleanup is running. Try again shortly."),dlg);return
+            try:candidates=self.manager.redundant_archives()
+            except OSError as exc:self.info(self.l("Limpieza","Cleanup"),str(exc),dlg);return
+            n=len(candidates)
+            msg=self.l(f"Se retirarán archivos de compilación identificados y {n} copias de .build idénticas a archivos que siguen en tu biblioteca. No se borrarán los respaldos de restablecimiento ni builds únicas. ¿Continuar?",f"Remove identified compiler artifacts and {n} identical archived .build copies that remain in your library? Reset backups and unique builds will be kept.")
+            if not self.confirm(self.l("Limpiar archivos","Clean files"),msg,dlg):return
+            try:
+                if getattr(sys,"frozen",False):
+                    paths,size,errors=clean_generated_files(self.install_dir)
+                else:paths,size,errors=[],0,[]
+                archived,archive_size=self.manager.clean_redundant_archives()
+                self.last_cleanup=(paths,size,errors)
+                text=self.l(f"Retirados: {len(paths)+len(archived)} elementos.\nEspacio liberado: {(size+archive_size)/1048576:.2f} MB.",f"Removed: {len(paths)+len(archived)} items.\nSpace freed: {(size+archive_size)/1048576:.2f} MB.")
+                if errors:text+="\n"+self.l("Algunos archivos bloqueados no se han podido retirar.","Some locked files could not be removed.")
+                self.info(self.l("Limpieza completada","Cleanup complete"),text,dlg)
+            except (OSError,ValueError) as exc:self.info(self.l("Limpieza","Cleanup"),str(exc),dlg)
+        self.button(content,self.l("Limpiar archivos innecesarios","Clean unnecessary files"),clean,True).pack(anchor="w",pady=(8,0))
+        self.button(content,self.l("Abrir datos de la app","Open app data"),lambda:self.open_path(self.manager.base)).pack(anchor="w",pady=(6,0))
+        self.button(content,self.l("Cerrar","Close"),dlg.destroy).pack(anchor="e",pady=(12,0))
+        self.wait_modal(dlg,self)
+
     def backup(self):
         from datetime import date
         dest=filedialog.asksaveasfilename(parent=self,defaultextension=".zip",initialfile=f"PoE2-builds-{date.today()}.zip",filetypes=[("ZIP","*.zip")])

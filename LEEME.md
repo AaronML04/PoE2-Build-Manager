@@ -1,4 +1,19 @@
-# PoE II Build Manager · 1.3.1
+# PoE II Build Manager · 1.4
+
+## Novedades 1.4 — Personalización y almacenamiento
+
+- Barra de progreso en la ficha principal y en **Mi progreso**; las etapas siguen siendo manuales.
+- Portada PNG personalizada desde **Detalles → Mi progreso**. Máximo 1 MB y 2048 × 2048; se conserva en config.json, junto con el resto de datos personales, sin crear carpetas de imágenes.
+- Emblemas originales de categorías para habilidades y soportes. Se eligen según los identificadores del archivo y no son los iconos oficiales del juego.
+- Historial de las últimas 30 builds activadas y orden **Último uso**. La ficha muestra la última activación registrada.
+- Cuatro temas de acento: dorado, esmeralda, violeta y carmesí, desde **Configuración**.
+- **Configuración → Almacenamiento → Limpiar archivos innecesarios** elimina los artefactos de compilación identificados y, tras confirmar, únicamente las copias .build de Papelera/Respaldo BuildPlanner que siguen existiendo en la biblioteca con los mismos bytes.
+- El EXE limpia automáticamente artefactos antiguos identificados al arrancar: .buildenv de PyInstaller, build/PoE2BuildManager, .spec generado, .pyc del gestor, un EXE duplicado idéntico en dist y temporales de compilación/actualización propios de más de 24 horas. No borra otras carpetas TEMP ni carpetas enlazadas.
+- Crear_EXE.cmd ahora usa un entorno de compilación desechable bajo TEMP, incluido el entorno virtual y los caches de pip/PyInstaller. Conserva el EXE anterior hasta que el nuevo se haya construido.
+- Conserva PoE2BuildManager.exe, los archivos de código y scripts de actualización, app.ico y .installed-revision. Los datos reales permanecen en %LOCALAPPDATA%\PoE2BuildManager. No se eliminan configuraciones, builds únicas, ZIP de respaldo de usuario, instantáneas de Restablecimientos ni carpetas de recuperación de actualizaciones incompletas.
+- La limpieza completa se ejecuta en tu Windows cuando abres la V1.4 y pulsas el botón de almacenamiento, no desde GitHub.
+
+
 
 ## Novedades 1.3.1 — Actualizaciones integradas
 
@@ -93,4 +108,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.3.1 de desarrollo: lógica verificada mediante 42 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.4 de desarrollo: lógica verificada mediante 49 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
