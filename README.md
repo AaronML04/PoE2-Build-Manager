@@ -1,4 +1,14 @@
-# PoE II Build Manager · 1.3
+# PoE II Build Manager · 1.3.1
+
+## Novedades 1.3.1 — Actualizaciones integradas
+
+- Al abrir la app en Windows, se comprueba en segundo plano si cambia la revisión de la rama `develop` del repositorio privado. No se descargan ni instalan cambios sin confirmación.
+- Si hay una revisión nueva, aparece **Actualizar app** en dorado. Pulsa y confirma: la aplicación se cierra, descarga el código, ejecuta las pruebas, construye el EXE en una carpeta temporal e instala los archivos. Si todo va bien, intenta abrir el EXE actualizado.
+- El botón **Actualizaciones** permite comprobar manualmente. Se necesita conexión, Git for Windows, Python y la sesión de GitHub con acceso a AaronML04/PoE2-Build-Manager. Conserva los archivos de instalación (incluido manager.py).
+- La revisión se registra solamente al terminar una instalación correcta. Si falla el reemplazo de archivos, se intenta restaurar la copia anterior. No se modifica la biblioteca ni la configuración de usuario.
+- Si la consulta no puede autenticarse, utiliza `Actualizar.cmd` como respaldo. Para pasar de la 1.3 a la 1.3.1, ejecútalo una última vez; no hace falta descargar otro ZIP.
+
+
 
 ## Novedades 1.3
 

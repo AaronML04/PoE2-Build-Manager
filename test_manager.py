@@ -1,6 +1,9 @@
 import unittest, tempfile, zipfile, json, os
+from unittest.mock import patch
+import subprocess
 from pathlib import Path
-from manager import Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES
+from manager import (Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES,
+                     UPDATE_FILES, UPDATE_REF, check_update, install_update_files, installed_revision)
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -320,5 +323,84 @@ class ManagerTests(unittest.TestCase):
         backup,_=self.m.reset_library()
         self.assertEqual(self.m.state["build_metadata"],{})
         self.assertEqual(json.loads((backup/"config.json").read_text())["build_metadata"]["Mercenario"]["notes"],"My note")
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name)
+        self.stage=self.root/"stage";self.stage.mkdir()
+        self.target=self.root/"app";self.target.mkdir()
+        self.old="a"*40;self.new="b"*40
+        for name in UPDATE_FILES:
+            (self.stage/name).write_bytes(b"new")
+            (self.target/name).write_bytes(b"old")
+        (self.target/".installed-revision").write_text(self.old)
+        self.data=self.target/"Biblioteca";self.data.mkdir()
+        (self.data/"mine.build").write_bytes(b"personal")
+        (self.target/"config.json").write_bytes(b"personal config")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_check_current_and_available(self):
+        with patch("manager.shutil.which",return_value="git"), patch("subprocess.run") as run:
+            run.return_value=subprocess.CompletedProcess([],0,self.old+"\t"+UPDATE_REF+"\n","")
+            self.assertEqual(check_update(self.target),("current",self.old))
+            self.assertEqual(run.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"],"0")
+            run.return_value=subprocess.CompletedProcess([],0,self.new+"\t"+UPDATE_REF+"\n","")
+            self.assertEqual(check_update(self.target),("available",self.new))
+            (self.target/".installed-revision").unlink()
+            self.assertEqual(check_update(self.target),("unknown",self.new))
+
+    def test_check_failure(self):
+        with patch("manager.shutil.which",return_value=None):
+            self.assertEqual(check_update(self.target),("missing_git",""))
+        with patch("manager.shutil.which",return_value="git"), patch("subprocess.run") as run:
+            run.return_value=subprocess.CompletedProcess([],1,"","failed")
+            self.assertEqual(check_update(self.target),("unavailable",""))
+            run.return_value=subprocess.CompletedProcess([],0,"not-a-sha\t"+UPDATE_REF,"")
+            self.assertEqual(check_update(self.target),("unavailable",""))
+            run.side_effect=subprocess.TimeoutExpired("git",18)
+            self.assertEqual(check_update(self.target),("unavailable",""))
+
+    def test_install_preserves_data(self):
+        install_update_files(self.stage,self.target,self.new)
+        self.assertEqual(installed_revision(self.target),self.new)
+        for name in UPDATE_FILES:self.assertEqual((self.target/name).read_bytes(),b"new")
+        self.assertEqual((self.data/"mine.build").read_bytes(),b"personal")
+        self.assertEqual((self.target/"config.json").read_bytes(),b"personal config")
+        self.assertFalse(list(self.target.glob(".poe-update-*")))
+
+    def test_rollback_restores_previous_install(self):
+        replace=os.replace
+        def fail_once(src,dst):
+            if Path(src).parent.name=="new" and Path(dst).name=="PoE2BuildManager.exe":
+                raise PermissionError("locked executable")
+            return replace(src,dst)
+        with patch("manager.os.replace",side_effect=fail_once):
+            with self.assertRaises(PermissionError):install_update_files(self.stage,self.target,self.new)
+        for name in UPDATE_FILES:self.assertEqual((self.target/name).read_bytes(),b"old")
+        self.assertEqual(installed_revision(self.target),self.old)
+        self.assertEqual((self.data/"mine.build").read_bytes(),b"personal")
+        self.assertFalse(list(self.target.glob(".poe-update-*")))
+
+    def test_incomplete_stage_does_not_replace(self):
+        (self.stage/"PoE2BuildManager.exe").unlink()
+        with self.assertRaises(ValueError):install_update_files(self.stage,self.target,self.new)
+        self.assertEqual(installed_revision(self.target),self.old)
+        self.assertEqual((self.target/"app.pyw").read_bytes(),b"old")
+
+    def test_rollback_removes_previously_absent_files(self):
+        (self.target/"README.md").unlink()
+        replace=os.replace
+        def fail_once(src,dst):
+            if Path(src).parent.name=="new" and Path(dst).name==".installed-revision":
+                raise PermissionError("locked marker")
+            return replace(src,dst)
+        with patch("manager.os.replace",side_effect=fail_once):
+            with self.assertRaises(PermissionError):install_update_files(self.stage,self.target,self.new)
+        self.assertFalse((self.target/"README.md").exists())
+        self.assertEqual(installed_revision(self.target),self.old)
+        self.assertEqual((self.target/"PoE2BuildManager.exe").read_bytes(),b"old")
 
 if __name__=="__main__":unittest.main()

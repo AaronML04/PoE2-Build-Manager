@@ -492,3 +492,144 @@ class Manager:
                 for p in self.builds(group):
                     z.write(p, f"{group}/{p.name}")
         return dest
+
+
+# Updates are deliberately separate from the library layer. The only writable
+# destinations are the known application files in the installation directory.
+UPDATE_REPO = "https://github.com/AaronML04/PoE2-Build-Manager.git"
+UPDATE_REF = "refs/heads/develop"
+UPDATE_FILES = ("app.pyw","manager.py","test_manager.py","app.ico","Abrir.cmd",
+                "Crear_EXE.cmd","Actualizar.cmd","Restablecer.cmd","reset_data.py",
+                "README.md","LEEME.md","PoE2BuildManager.exe")
+
+def valid_revision(value):
+    return isinstance(value,str) and re.fullmatch(r"[a-fA-F0-9]{40}",value) is not None
+
+def installed_revision(target):
+    try:
+        value=(Path(target)/".installed-revision").read_text("ascii").strip()
+        return value.lower() if valid_revision(value) else ""
+    except (OSError,UnicodeError):
+        return ""
+
+def check_update(target):
+    """Compare the recorded install with the fixed remote branch, without
+    prompting for credentials or running code from the remote repository."""
+    import subprocess
+    git=shutil.which("git")
+    if not git:return ("missing_git","")
+    env=dict(os.environ,GIT_TERMINAL_PROMPT="0",GCM_INTERACTIVE="never")
+    try:
+        result=subprocess.run([git,"ls-remote","--heads",UPDATE_REPO,UPDATE_REF],
+                              capture_output=True,text=True,timeout=18,env=env,
+                              creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    except (OSError,subprocess.TimeoutExpired):
+        return ("unavailable","")
+    if result.returncode:return ("unavailable","")
+    rows=[line.split() for line in result.stdout.splitlines()]
+    revisions=[row[0].lower() for row in rows if len(row)==2 and row[1]==UPDATE_REF and valid_revision(row[0])]
+    if len(revisions)!=1:return ("unavailable","")
+    remote=revisions[0]
+    local=installed_revision(target)
+    return ("current" if local==remote else "available" if local else "unknown",remote)
+
+def install_update_files(stage,target,revision):
+    """Install a verified, built staging directory. Keep an on-disk recovery
+    copy until all replacements (including the revision marker) succeed."""
+    stage,target=Path(stage),Path(target)
+    if not valid_revision(revision):raise ValueError("Invalid revision.")
+    if not target.is_dir() or linked(target):raise ValueError("Invalid installation folder.")
+    if not all((stage/name).is_file() and not linked(stage/name) for name in UPDATE_FILES):
+        raise ValueError("Incomplete staged application.")
+    names=(*UPDATE_FILES,".installed-revision")
+    for name in names:
+        dest=target/name
+        if linked(dest) or (dest.exists() and not dest.is_file()):
+            raise ValueError("Unsafe application destination: "+name)
+    work=Path(tempfile.mkdtemp(prefix=".poe-update-",dir=target))
+    new=work/"new";old=work/"old";new.mkdir();old.mkdir()
+    changed=[]
+    try:
+        for name in UPDATE_FILES:shutil.copy2(stage/name,new/name)
+        (new/".installed-revision").write_text(revision.lower()+"\n",encoding="ascii")
+        for name in names:
+            if (target/name).exists():shutil.copy2(target/name,old/name)
+        try:
+            for name in names:
+                os.replace(new/name,target/name)
+                changed.append(name)
+        except Exception as exc:
+            failed=[]
+            for name in reversed(changed):
+                try:
+                    if (old/name).exists():os.replace(old/name,target/name)
+                    else:(target/name).unlink(missing_ok=True)
+                except OSError:failed.append(name)
+            if failed:
+                raise RuntimeError("Rollback incomplete. Recovery files: "+str(work)) from exc
+            shutil.rmtree(work,ignore_errors=True)
+            raise
+    except Exception:
+        if not changed:shutil.rmtree(work,ignore_errors=True)
+        raise
+    else:
+        shutil.rmtree(work,ignore_errors=True)
+
+def wait_for_parent(pid):
+    """Wait for the GUI to exit before overwriting its Windows executable."""
+    if os.name!="nt":return
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    kernel.OpenProcess.restype=wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes=[wintypes.HANDLE,wintypes.DWORD]
+    kernel.WaitForSingleObject.restype=wintypes.DWORD
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=kernel.OpenProcess(0x00100000,False,pid)
+    if not handle:
+        if ctypes.get_last_error()==87:return  # process already gone
+        raise OSError("Could not verify that the application has closed.")
+    try:
+        if kernel.WaitForSingleObject(handle,30000)!=0:
+            raise OSError("Close the application before updating.")
+    finally:kernel.CloseHandle(handle)
+
+def run_update(target,revision,pid):
+    """Called in a separate console with the system Python, never in the GUI."""
+    import subprocess,sys
+    target=Path(target).resolve()
+    if os.name!="nt":raise OSError("Windows updater only.")
+    if not valid_revision(revision) or not (target/"manager.py").is_file():raise ValueError("Invalid update request.")
+    wait_for_parent(pid)
+    git=shutil.which("git")
+    if not git:raise OSError("Git for Windows is required.")
+    with tempfile.TemporaryDirectory(prefix="PoE2Update-") as tmp:
+        stage=Path(tmp)/"source"
+        print("Descargando la revision de develop / Downloading develop...",flush=True)
+        subprocess.run([git,"clone","--depth","1","--single-branch","--branch","develop",UPDATE_REPO,str(stage)],check=True,timeout=180)
+        actual=subprocess.check_output([git,"-C",str(stage),"rev-parse","HEAD"],text=True,timeout=20).strip().lower()
+        if actual!=revision.lower():raise ValueError("La rama cambio; vuelve a buscar actualizaciones. / Branch changed; check again.")
+        print("Ejecutando pruebas / Running tests...",flush=True)
+        subprocess.run([sys.executable,"-m","unittest","-q"],cwd=stage,check=True,timeout=120)
+        print("Preparando el nuevo EXE / Building the new EXE...",flush=True)
+        subprocess.run(["cmd.exe","/d","/c","Crear_EXE.cmd","/quiet"],cwd=stage,check=True,timeout=1200)
+        print("Instalando / Installing...",flush=True)
+        install_update_files(stage,target,actual)
+    print("Actualizacion completada. / Update complete.",flush=True)
+    # Installation succeeded even if automatic reopening is unavailable.
+    try:subprocess.Popen([str(target/"PoE2BuildManager.exe")],cwd=target)
+    except OSError:print("Abre PoE2BuildManager.exe manualmente. / Open the EXE manually.")
+
+if __name__=="__main__":
+    import sys
+    if len(sys.argv)==5 and sys.argv[1]=="--update":
+        try:run_update(sys.argv[2],sys.argv[3],int(sys.argv[4]))
+        except Exception as exc:
+            print("No se pudo completar la actualizacion / Update failed:",exc)
+            print("La biblioteca no se ha modificado / The library was not changed.")
+            try:input("Pulsa Enter para cerrar / Press Enter to close...")
+            except EOFError:pass
+            sys.exit(1)
+    else:
+        sys.exit("Use the Build Manager application.")

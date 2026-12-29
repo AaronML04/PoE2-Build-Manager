@@ -1,10 +1,10 @@
-"""PoE II Build Manager — desktop interface, v1.3."""
-import os, subprocess, webbrowser
+"""PoE II Build Manager — desktop interface, v1.3.1."""
+import os, subprocess, webbrowser, sys, shutil, threading, queue
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog
 from manager import (Manager, filter_files, search_key, PROGRESS_STAGES, PROFILE_ICONS,
-                     safe_guide_url, read_build, build_guide, build_entries, build_levels)
+                     safe_guide_url, read_build, build_guide, build_entries, build_levels, check_update)
 
 BG="#101216"; PANEL="#191D24"; SIDE="#14171D"; TILE="#222831"; GOLD="#E5BE76"; TEXT="#F4F0E9"; MUTED="#A1A7B1"; BORDER="#303844"; GREEN="#80C59B"; DEEP="#111419"
 
@@ -28,7 +28,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.3")
+        self.title("PoE II · Build Manager 1.3.1")
         if os.name=="nt":
             try:
                 import ctypes
@@ -42,6 +42,9 @@ class App(tk.Tk):
         self.geometry(f"{w}x{h}");self.minsize(min(900,w),min(560,h))
         self.configure(bg=BG);self.option_add("*Font",("Segoe UI",10))
         self.manager=Manager()
+        self.install_dir=Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent
+        self.update_state="idle";self.update_revision="";self.update_manual=False
+        self.update_results=queue.Queue()
         self.lang=self.manager.preference("language","es")
         if self.lang not in ("es","en"):self.lang="es"
         self.view=self.manager.preference("view","cards")
@@ -75,6 +78,77 @@ class App(tk.Tk):
         groups=self.manager.groups();self.group=groups[0] if groups else None
         self.render()
         self.after_idle(lambda:self.dark_title(self))
+        if os.name=="nt":self.after(1200,self.start_update_check)
+
+    def paint_update_button(self):
+        if not hasattr(self,"update_button"):return
+        update=self.update_state=="available"
+        label=self.l("↑ Actualizar app","↑ Update app") if update else self.l("Comprobando…","Checking…") if self.update_state=="checking" else self.l("Actualizaciones","Updates")
+        self.update_button.config(text=label,bg=GOLD if update else TILE,fg=BG if update else TEXT)
+
+    def start_update_check(self,manual=False):
+        if self.update_state=="checking":
+            self.update_manual|=manual
+            return
+        self.update_manual=manual
+        self.update_state="checking";self.paint_update_button()
+        def worker():
+            try:result=check_update(self.install_dir)
+            except Exception:result=("unavailable","")
+            self.update_results.put(result)
+        threading.Thread(target=worker,daemon=True).start()
+        self.after(150,self.poll_update)
+
+    def poll_update(self):
+        try:state,revision=self.update_results.get_nowait()
+        except queue.Empty:
+            self.after(150,self.poll_update);return
+        self.update_state=state;self.update_revision=revision
+        self.paint_update_button()
+        manual=self.update_manual;self.update_manual=False
+        if manual:self.show_update_result()
+
+    def update_clicked(self):
+        if self.update_state=="available":self.show_update_result()
+        else:self.start_update_check(True)
+
+    def show_update_result(self):
+        title=self.l("Actualizaciones","Updates")
+        state=self.update_state
+        if state=="current":
+            self.info(title,self.l("Ya tienes la última revisión de develop.","You have the latest develop revision."))
+        elif state in ("available","unknown"):
+            question=self.l("Hay una actualización disponible. ¿Instalarla ahora? La app se cerrará temporalmente y se volverá a abrir. Tus builds y notas se conservan.","An update is available. Install now? The app will close temporarily and reopen. Your builds and notes are preserved.") if state=="available" else self.l("No se pudo identificar la revisión instalada. ¿Instalar la última versión de develop? Tus builds se conservan.","The installed revision could not be identified. Install the latest develop version? Your builds are preserved.")
+            if self.confirm(title,question):self.launch_update()
+        elif state=="missing_git":
+            self.info(title,self.l("Necesitas Git for Windows para buscar actualizaciones.","Git for Windows is required to check for updates."))
+        else:
+            self.info(title,self.l("No se pudo consultar GitHub. Comprueba Internet y el acceso al repositorio privado. Puedes usar Actualizar.cmd para iniciar sesión o reintentar.","Could not reach GitHub. Check Internet and private repository access. Use Actualizar.cmd to sign in or retry."))
+
+    def launch_update(self):
+        title=self.l("Actualizaciones","Updates")
+        worker=self.install_dir/"manager.py"
+        py=shutil.which("py")
+        python=shutil.which("python")
+        command=[py,"-3"] if py else [python] if python else []
+        if os.name!="nt" or not command or not worker.is_file():
+            self.info(title,self.l("Se necesitan Python, Git y los archivos de la instalación. Usa Actualizar.cmd junto a la app.","Python, Git and the installation files are needed. Use Actualizar.cmd next to the app."))
+            return
+        # A PyInstaller process can have its extraction directory in the
+        # Windows DLL search path. Do not pass that context to system Python.
+        env={k:v for k,v in os.environ.items() if not k.startswith("_PYI_") and k not in ("_MEIPASS2","PYTHONHOME","PYTHONPATH")}
+        env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
+        try:
+            if getattr(sys,"frozen",False):
+                import ctypes
+                ctypes.windll.kernel32.SetDllDirectoryW(None)
+            try:
+                subprocess.Popen(command+[str(worker),"--update",str(self.install_dir),self.update_revision,str(os.getpid())],cwd=self.install_dir,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+            finally:
+                if getattr(sys,"frozen",False):ctypes.windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
+        except OSError as exc:
+            self.info(title,str(exc));return
+        self.destroy()
 
     def l(self,es,en):
         return en if self.lang=="en" else es
@@ -185,8 +259,11 @@ class App(tk.Tk):
         brand=tk.Frame(header,bg=BG);brand.pack(side="left")
         if "rune" in self.small_images:tk.Label(brand,image=self.small_images["rune"],bg=BG).pack(side="left",padx=(0,10))
         self.text(brand,"Build Manager",21,TEXT,BG,True).pack(side="left")
-        self.text(brand,"1.3",9,GOLD,BG).pack(side="left",padx=10)
+        self.text(brand,"1.3.1",9,GOLD,BG).pack(side="left",padx=10)
         self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(6,0))
+        self.update_button=self.button(header,self.l("Actualizaciones","Updates"),self.update_clicked)
+        self.update_button.pack(side="right",padx=(6,0))
+        self.paint_update_button()
         self.button(header,self.l("Copia de seguridad","Backup"),self.backup).pack(side="right",padx=(6,0))
         self.button(header,"ES / EN",lambda:self.change_language(1 if self.lang=="es" else 0)).pack(side="right",padx=(6,0))
         self.sidebar_toggle=self.button(header,self.l("☰ Panel","☰ Sidebar"),self.toggle_sidebar)
