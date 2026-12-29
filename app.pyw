@@ -1,5 +1,5 @@
-"""PoE II Build Manager — desktop interface, v1.4."""
-import os, subprocess, webbrowser, sys, shutil, threading, queue, math
+"""PoE II Build Manager — desktop interface, v1.4.1."""
+import os, subprocess, webbrowser, sys, shutil, threading, queue, math, tempfile
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -43,7 +43,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.4")
+        self.title("PoE II · Build Manager 1.4.1")
         if os.name=="nt":
             try:
                 import ctypes
@@ -285,7 +285,7 @@ class App(tk.Tk):
         brand=tk.Frame(header,bg=BG);brand.pack(side="left")
         if "rune" in self.small_images:tk.Label(brand,image=self.small_images["rune"],bg=BG).pack(side="left",padx=(0,10))
         self.text(brand,"Build Manager",21,TEXT,BG,True).pack(side="left")
-        self.text(brand,"1.4",9,GOLD,BG).pack(side="left",padx=10)
+        self.text(brand,"1.4.1",9,GOLD,BG).pack(side="left",padx=10)
         self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(6,0))
         self.update_button=self.button(header,self.l("Actualizaciones","Updates"),self.update_clicked)
         self.update_button.pack(side="right",padx=(6,0))
@@ -982,8 +982,59 @@ class App(tk.Tk):
             except (OSError,ValueError) as exc:self.info(self.l("Limpieza","Cleanup"),str(exc),dlg)
         self.button(content,self.l("Limpiar archivos innecesarios","Clean unnecessary files"),clean,True).pack(anchor="w",pady=(8,0))
         self.button(content,self.l("Abrir datos de la app","Open app data"),lambda:self.open_path(self.manager.base)).pack(anchor="w",pady=(6,0))
-        self.button(content,self.l("Cerrar","Close"),dlg.destroy).pack(anchor="e",pady=(12,0))
+        final_row=tk.Frame(content,bg=PANEL);final_row.pack(fill="x",pady=(12,0))
+        uninstall_btn=self.button(final_row,self.l("Desinstalar y borrar datos","Uninstall and erase data"),lambda:self.uninstall(dlg))
+        uninstall_btn.config(bg="#542D32",fg="#FFD1D1",activebackground="#743E44",activeforeground="#FFFFFF")
+        uninstall_btn.pack(side="left")
+        self.button(final_row,self.l("Cerrar","Close"),dlg.destroy).pack(side="right")
         self.wait_modal(dlg,self)
+
+    def uninstall(self,parent):
+        title=self.l("Desinstalar Build Manager","Uninstall Build Manager")
+        if self.cleanup_running or self.update_state=="checking":
+            self.info(title,self.l("Espera a que termine la comprobación o limpieza en curso.","Wait for the current check or cleanup to finish."),parent);return
+        worker=self.install_dir/"manager.py"
+        py=shutil.which("py");python=shutil.which("python")
+        command=[py,"-3"] if py else [python] if python else []
+        if os.name!="nt" or not getattr(sys,"frozen",False) or not command or not worker.is_file():
+            self.info(title,self.l("Abre el EXE instalado con Python disponible para desinstalarlo.","Open the installed EXE with Python available to uninstall it."),parent);return
+        msg=self.l("Se eliminarán el ejecutable, los archivos del gestor, todas tus builds guardadas, notas, portadas, configuración, papelera y respaldos internos. También se retirarán las copias activadas por el gestor si no han cambiado. No se desinstala PoE 2, no se borran builds externas ni los ZIP exportados manualmente. Esta acción es irreversible.",
+                   "The executable, app files, all saved builds, notes, covers, settings, trash and internal backups will be removed. Unmodified game copies created by the manager will also be removed. PoE 2, external builds and your manually exported ZIPs are not deleted. This cannot be undone.")
+        if not self.confirm(title,msg,parent):return
+        expected=self.l("DESINSTALAR","UNINSTALL")
+        verify=self.modal_window(title,470,parent)
+        pane=tk.Frame(verify,bg=PANEL,padx=22,pady=20);pane.pack(fill="both",expand=True)
+        self.text(pane,self.l("Borrado definitivo","Permanent deletion"),18,TEXT,PANEL,True).pack(anchor="w")
+        self.text(pane,self.l("Escribe DESINSTALAR para confirmar.","Type UNINSTALL to confirm."),11,MUTED,PANEL).pack(anchor="w",pady=(10,5))
+        value=tk.StringVar();entry=self.entry(pane,value);entry.pack(fill="x",ipady=7)
+        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x",pady=(16,0))
+        confirmed=[False]
+        def confirm_delete():
+            if value.get()==expected:confirmed[0]=True;verify.destroy()
+        button=self.button(row,self.l("Desinstalar","Uninstall"),confirm_delete)
+        button.config(bg="#542D32",fg="#FFD1D1",activebackground="#743E44",state="disabled")
+        button.pack(side="right")
+        self.button(row,self.l("Cancelar","Cancel"),verify.destroy).pack(side="right",padx=8)
+        value.trace_add("write",lambda *a:button.config(state="normal" if value.get()==expected else "disabled"))
+        verify._initial_focus=entry;verify.bind("<Return>",lambda e:confirm_delete())
+        self.wait_modal(verify,parent)
+        if not confirmed[0]:return
+        stage=None
+        env={k:v for k,v in os.environ.items() if not k.startswith("_PYI_") and k not in ("_MEIPASS2","PYTHONHOME","PYTHONPATH")}
+        env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
+        try:
+            stage=Path(tempfile.mkdtemp(prefix="PoE2Uninstall-"))
+            (stage/".poe2-uninstall-worker").write_text("PoE2BuildManager",encoding="ascii")
+            helper=stage/"uninstall_worker.py";shutil.copy2(worker,helper)
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+            try:
+                subprocess.Popen(command+[str(helper),"--uninstall",str(self.install_dir),str(self.manager.base),str(os.getpid())],cwd=stage.parent,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+            finally:ctypes.windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
+        except OSError as exc:
+            if stage:shutil.rmtree(stage,ignore_errors=True)
+            self.info(title,str(exc),parent);return
+        self.destroy()
 
     def backup(self):
         from datetime import date

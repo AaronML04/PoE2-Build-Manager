@@ -756,6 +756,154 @@ def install_update_files(stage,target,revision):
     else:
         shutil.rmtree(work,ignore_errors=True)
 
+def _uninstall_tree_safe(path):
+    if linked(path):return False
+    def fail(exc):raise exc
+    for folder,dirs,files in os.walk(path,followlinks=False,onerror=fail):
+        if any(linked(Path(folder)/name) for name in dirs+files):return False
+    return True
+
+def _unlink_retry(path):
+    for attempt in range(20):
+        try:path.unlink(missing_ok=True);return
+        except PermissionError:
+            if attempt==19:raise
+            time.sleep(.25)
+
+def uninstall_app(target,base,temp_root=None):
+    """Remove only a recognized installation and its dedicated data folder.
+    No arbitrary recursive deletion of the install directory or game folder."""
+    target,base=Path(target),Path(base)
+    if linked(target) or linked(base) or base.name.casefold()!="poe2buildmanager":
+        raise ValueError("Unsafe application path.")
+    target,base=target.resolve(),base.resolve()
+    if target==base or target in base.parents or base in target.parents:
+        raise ValueError("Overlapping installation and data folders.")
+    exe=target/"PoE2BuildManager.exe"
+    if not exe.is_file() or linked(exe) or not (target/"manager.py").is_file() or linked(target/"manager.py"):
+        raise ValueError("Unrecognized installation.")
+    config=base/"config.json"
+    if not config.is_file() or not _uninstall_tree_safe(base):
+        raise ValueError("Data folder is missing or contains linked files; no data was erased.")
+    state=json.loads(config.read_text("utf-8"))
+    if not isinstance(state,dict) or not isinstance(state.get("managed",{}),dict):
+        raise ValueError("Unrecognized app configuration.")
+    managed=state.get("managed",{})
+    removed=[];preserved=[]
+    # Only game copies actually recorded as created by this manager, with their
+    # original SHA-256. Do not remove any game directory or external builds.
+    candidates=[]
+    for folder,records in managed.items():
+        game=Path(folder)
+        if not game.is_absolute() or game.name.casefold()!="buildplanner" or not game.is_dir() or linked(game) or any(linked(p) for p in game.parents):
+            preserved.append(str(game));continue
+        game=game.resolve()
+        if game==base or base in game.parents or game in base.parents or game==target or target in game.parents or game in target.parents:
+            preserved.append(str(game));continue
+        if not isinstance(records,dict):continue
+        for name,record in records.items():
+            try:
+                if clean_name(name)!=name or not name.lower().endswith(".build"):continue
+            except (ValueError,TypeError):continue
+            copy=game/name
+            if not copy.exists() and not linked(copy):continue
+            digest=record.get("hash") if isinstance(record,dict) else None
+            if linked(copy) or not copy.is_file() or not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+                preserved.append(str(copy));continue
+            if fingerprint(copy)!=digest:preserved.append(str(copy));continue
+            candidates.append((copy,digest))
+    # Validate all whitelisted installation destinations first: never follow a
+    # linked file or silently delete a directory that happens to have its name.
+    for name in (*UPDATE_FILES,".installed-revision"):
+        p=target/name
+        if linked(p) or (p.exists() and not p.is_file()):
+            raise ValueError("Unsafe application file: "+str(p))
+    cleaned,_,errors=clean_generated_files(target,temp_root)
+    removed.extend(str(p) for p in cleaned)
+    # A running EXE (including another instance) must not be left holding the
+    # app data while it is being removed. Retry transient bootloader locks.
+    fd,held_name=tempfile.mkstemp(prefix=".poe-uninstall-",suffix=".exe",dir=target)
+    os.close(fd);held=Path(held_name)
+    try:
+        for attempt in range(20):
+            try:os.replace(exe,held);break
+            except PermissionError:
+                if attempt==19:raise
+                time.sleep(.25)
+    except OSError:
+        held.unlink(missing_ok=True)
+        raise
+    try:
+        for copy,digest in candidates:
+            if linked(copy) or not copy.is_file() or fingerprint(copy)!=digest:
+                preserved.append(str(copy));continue
+            _unlink_retry(copy);removed.append(str(copy))
+        shutil.rmtree(base);removed.append(str(base))
+    except OSError as exc:
+        # Restore the executable if a locked file blocks data removal.
+        errors.append(str(exc))
+        try:os.replace(held,exe)
+        except OSError as restore:errors.append(str(restore))
+        return removed,preserved,errors
+    try:_unlink_retry(held);removed.append(str(exe))
+    except OSError as exc:errors.append(str(exc))
+    # Explicit uninstallation also discards identifiable old update rollback
+    # directories; unknown or mixed-content folders remain untouched.
+    allowed=set(UPDATE_FILES)|{".installed-revision"}
+    for recovery in target.glob(".poe-update-*"):
+        try:
+            if linked(recovery) or not recovery.is_dir() or not _uninstall_tree_safe(recovery):continue
+            children=list(recovery.iterdir())
+            if not children or any(p.name not in ("old","new") or not p.is_dir() for p in children):continue
+            if any(not p.is_file() or p.name not in allowed for d in children for p in d.iterdir()):continue
+            shutil.rmtree(recovery);removed.append(str(recovery))
+        except OSError as exc:errors.append(str(exc))
+    # If data could not be removed, leave source/scripts for a manual recovery.
+    if not base.exists():
+        for name in (*UPDATE_FILES,".installed-revision"):
+            p=target/name
+            if p==exe or not p.exists():continue
+            try:_unlink_retry(p);removed.append(str(p))
+            except OSError as exc:errors.append(str(exc))
+        # Remove a duplicate/older app executable in dist, but no other files.
+        dist=target/"dist";old_exe=dist/"PoE2BuildManager.exe"
+        if not linked(dist) and old_exe.is_file() and not linked(old_exe):
+            try:_unlink_retry(old_exe);removed.append(str(old_exe))
+            except OSError as exc:errors.append(str(exc))
+        if not linked(dist):
+            try:dist.rmdir()
+            except OSError:pass
+        try:target.rmdir();removed.append(str(target))
+        except OSError:pass # unrelated user files or Git checkout are kept
+    return removed,preserved,errors
+
+def run_uninstall(target,base,pid):
+    if os.name!="nt":raise OSError("Windows uninstaller only.")
+    expected=Path(os.environ.get("LOCALAPPDATA",Path.home()))/"PoE2BuildManager"
+    if Path(base).resolve()!=expected.resolve() or linked(expected):
+        raise ValueError("Unexpected app data folder.")
+    wait_for_parent(pid)
+    removed,preserved,errors=uninstall_app(target,base)
+    if errors:
+        print("Desinstalacion incompleta / Uninstall incomplete:")
+        for error in errors:print(error)
+    else:print("Desinstalacion completada / Uninstall complete.")
+    print("Elementos retirados / Removed:",len(removed))
+    if preserved:
+        print("Copias del juego modificadas o no verificables conservadas / Unverified or modified game copies kept:")
+        for path in preserved:print(path)
+    if Path(target).exists():print("Se conserva la carpeta de instalacion si contiene otros archivos / Installation folder kept if nonempty.")
+    return not errors
+
+def remove_uninstall_worker():
+    folder=Path(__file__).resolve().parent
+    marker=folder/".poe2-uninstall-worker"
+    if folder.name.startswith("PoE2Uninstall-") and not linked(folder) and marker.is_file() and not linked(marker):
+        try:
+            if marker.read_text("ascii").strip()=="PoE2BuildManager":
+                Path(__file__).unlink();marker.unlink();folder.rmdir()
+        except OSError:pass
+
 def wait_for_parent(pid):
     """Wait for the GUI to exit before overwriting its Windows executable."""
     if os.name!="nt":return
@@ -812,6 +960,14 @@ if __name__=="__main__":
             try:input("Pulsa Enter para cerrar / Press Enter to close...")
             except EOFError:pass
             sys.exit(1)
+    elif len(sys.argv)==5 and sys.argv[1]=="--uninstall":
+        success=False
+        try:success=run_uninstall(sys.argv[2],sys.argv[3],int(sys.argv[4]))
+        except Exception as exc:print("No se pudo completar la desinstalacion / Uninstall failed:",exc)
+        finally:remove_uninstall_worker()
+        try:input("Pulsa Enter para cerrar / Press Enter to close...")
+        except EOFError:pass
+        sys.exit(0 if success else 1)
     elif len(sys.argv)==4 and sys.argv[1]=="--install-exe":
         source,target=Path(sys.argv[2]),Path(sys.argv[3])
         if not source.is_file() or source.name!="PoE2BuildManager.exe" or target.name!="PoE2BuildManager.exe" or linked(target):

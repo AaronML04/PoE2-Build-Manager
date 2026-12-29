@@ -1,4 +1,14 @@
-# PoE II Build Manager · 1.4
+# PoE II Build Manager · 1.4.1
+
+## Novedad 1.4.1 — Desinstalación completa
+
+- **Configuración → Desinstalar y borrar datos** solicita confirmar y escribir DESINSTALAR (UNINSTALL en inglés). El proceso se ejecuta en una consola aparte después de cerrar el EXE.
+- Borra los archivos identificados del gestor y su carpeta dedicada %LOCALAPPDATA%\PoE2BuildManager, incluida la biblioteca, notas, portadas, configuración, papelera, respaldos internos y progreso. Retira también las copias de BuildPlanner registradas por el gestor cuyo contenido no ha cambiado.
+- No borra el juego, otros archivos personales de la carpeta de instalación, builds externas o modificadas, ni ZIP exportados manualmente. Nunca elimina carpetas enlazadas; si detecta un problema lo indica y conserva los archivos afectados.
+- Requiere el EXE instalado junto a manager.py y Python disponible (los mismos requisitos de actualización). No elimina Python, Git ni el repositorio de GitHub.
+- Esta acción es irreversible para los datos internos; utiliza la copia de seguridad antes si quieres conservarlos.
+
+
 
 ## Novedades 1.4 — Personalización y almacenamiento
 

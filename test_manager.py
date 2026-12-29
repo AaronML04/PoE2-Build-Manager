@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 from manager import (Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES,
                      UPDATE_FILES, UPDATE_REF, UPDATE_REPO, check_update, install_update_files, installed_revision,
-                     clean_generated_files, encode_cover, validate_cover, skill_icon_key, progress_fraction)
+                     clean_generated_files, encode_cover, validate_cover, skill_icon_key, progress_fraction, uninstall_app)
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -440,6 +440,77 @@ class CleanupTests(unittest.TestCase):
         except (OSError,NotImplementedError):self.skipTest("symlinks unavailable")
         self.assertEqual(clean_generated_files(self.target,self.tmp,self.now)[0],[])
         self.assertTrue((outside/"personal.txt").exists())
+
+class UninstallTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.target=self.root/"installed";self.target.mkdir()
+        self.base=self.root/"PoE2BuildManager"
+        self.m=Manager(self.base)
+        self.game=self.root/"BuildPlanner";self.game.mkdir()
+        self.m.set_game(self.game);self.m.add_group("Build")
+        source=self.root/"source.build";source.write_bytes(b"owned")
+        self.m.import_files("Build",[source]);self.m.activate("Build",["source.build"])
+        self.owned=next(self.game.glob("*.build"))
+        self.external=self.game/"external.build";self.external.write_bytes(b"external")
+        (self.base/"Papelera").mkdir();(self.base/"Papelera"/"unique.build").write_bytes(b"unique")
+        for name in UPDATE_FILES:(self.target/name).write_bytes(b"app")
+        (self.target/".installed-revision").write_text("a"*40)
+        self.tmp=self.root/"temp";self.tmp.mkdir()
+    def tearDown(self):self.temp.cleanup()
+
+    def test_uninstall_removes_only_app_and_owned_game_copies(self):
+        other=self.target/"personal.txt";other.write_text("keep")
+        export=self.target/"my-backup.zip";export.write_bytes(b"zip")
+        removed,preserved,errors=uninstall_app(self.target,self.base,self.tmp)
+        self.assertFalse(errors);self.assertFalse(preserved)
+        self.assertFalse(self.base.exists())
+        self.assertFalse(self.owned.exists())
+        self.assertTrue(self.external.exists())
+        self.assertTrue(other.exists());self.assertTrue(export.exists())
+        self.assertFalse((self.target/"PoE2BuildManager.exe").exists())
+        self.assertFalse((self.target/"manager.py").exists())
+        self.assertTrue(self.game.is_dir())
+        self.assertTrue(removed)
+
+    def test_uninstall_preserves_modified_and_unrelated_paths(self):
+        self.owned.write_bytes(b"modified")
+        bogus=self.root/"NotBuildPlanner";bogus.mkdir()
+        outside=bogus/"outside.build";outside.write_bytes(b"owned")
+        from manager import fingerprint
+        self.m.state["managed"][str(bogus)]={"outside.build":{"hash":fingerprint(outside)}}
+        self.m.save()
+        _,preserved,errors=uninstall_app(self.target,self.base,self.tmp)
+        self.assertFalse(errors)
+        self.assertIn(str(self.owned),preserved)
+        self.assertEqual(self.owned.read_bytes(),b"modified")
+        self.assertTrue(outside.exists());self.assertTrue(self.external.exists())
+        self.assertFalse(self.target.exists())
+
+    def test_uninstall_refuses_unrecognized_install(self):
+        (self.target/"PoE2BuildManager.exe").unlink()
+        with self.assertRaises(ValueError):uninstall_app(self.target,self.base,self.tmp)
+        self.assertTrue(self.base.exists());self.assertTrue(self.owned.exists())
+
+    def test_uninstall_refuses_linked_data(self):
+        outside=self.root/"other";outside.mkdir();(outside/"personal.txt").write_text("keep")
+        try:(self.base/"link").symlink_to(outside,target_is_directory=True)
+        except (OSError,NotImplementedError):self.skipTest("symlinks unavailable")
+        with self.assertRaises(ValueError):uninstall_app(self.target,self.base,self.tmp)
+        self.assertTrue(self.base.exists());self.assertTrue((outside/"personal.txt").exists())
+        self.assertTrue((self.target/"PoE2BuildManager.exe").exists())
+
+    def test_uninstall_restores_exe_if_data_locked(self):
+        real=__import__("shutil").rmtree
+        def fail(path,*args,**kwargs):
+            if Path(path)==self.base:raise PermissionError("locked data")
+            return real(path,*args,**kwargs)
+        with patch("manager.shutil.rmtree",side_effect=fail):
+            _,_,errors=uninstall_app(self.target,self.base,self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue((self.target/"PoE2BuildManager.exe").exists())
+        self.assertTrue((self.target/"manager.py").exists())
+        self.assertTrue(self.base.exists())
 
 class UpdateTests(unittest.TestCase):
     def setUp(self):
