@@ -734,6 +734,7 @@ for _name in dir(ManagerTests):
     if _name.startswith("test_"):setattr(FinalVersionTests,_name,None)
 
 class GrimforgeUITests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS")=="true" or os.environ.get("POE2_UI_TEST")=="1","UI smoke test reserved for CI or explicit opt-in")
     def test_library_layout_and_quick_guide(self):
         import tkinter as tk
         import importlib.util

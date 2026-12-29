@@ -6,6 +6,7 @@
 - Variantes en tarjetas horizontales y lista, panel de progreso adaptativo (se oculta al reducir la ventana), estado real de activación y avisos de formato visibles.
 - Guía rápida integrada en Herramientas, en la navegación y en la biblioteca vacía: siete tutoriales breves en español e inglés, con navegación y accesos a las funciones.
 - Se mantienen los datos, formatos de perfil, preferencias, integraciones y actualizador de V2.0. No se incluyen builds de ejemplo en la biblioteca del usuario.
+- Las pruebas de interfaz se ejecutan en GitHub Actions (o con POE2_UI_TEST=1); las actualizaciones normales no abren ventanas de prueba.
 
 ## Versión 2.0 — Biblioteca y asistente de juego
 
