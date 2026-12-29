@@ -16,7 +16,7 @@ class App(tk.Tk):
                 ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PoE2.BuildManager.Desktop")
             except (OSError, AttributeError):
                 pass
-        self.title("PoE II · Build Manager 1.1")
+        self.title("PoE II · Build Manager 1.1.1")
         icon_path = Path(__file__).resolve().with_name("app.ico")
         if icon_path.exists():
             try:
@@ -30,6 +30,7 @@ class App(tk.Tk):
         self.manager=Manager()
         self.group=None
         self.names=[]
+        self.group_controls=[]
         self.style=ttk.Style(self)
         self.style.theme_use("clam")
         self.style.configure("TScrollbar",background=PANEL,troughcolor=BG,bordercolor=PANEL,arrowcolor=MUTED)
@@ -37,40 +38,43 @@ class App(tk.Tk):
         self.style.map("Treeview",background=[("selected","#3B3020")],foreground=[("selected",GOLD)])
         self.render()
         groups=self.manager.groups()
-        if not groups:
-            groups=[self.manager.add_group("Otros")]
-        self.select_group("Mercenario" if "Mercenario" in groups else groups[0])
+        self.select_group(groups[0] if groups else None)
     def label(self,parent,text,size=10,color=TEXT,bg=BG,bold=False,**options):
         return tk.Label(parent,text=text,font=("Segoe UI",size,"bold" if bold else "normal"),fg=color,bg=bg,**options)
     def button(self,parent,text,command,primary=False):
         return tk.Button(parent,text=text,command=command,bg=GOLD if primary else PANEL,fg=BG if primary else TEXT,
                          activebackground="#F2D292" if primary else BORDER,activeforeground=BG if primary else TEXT,
                          relief="flat",bd=0,padx=13,pady=8,cursor="hand2",font=("Segoe UI",10,"bold" if primary else "normal"))
+    def group_button(self,parent,text,command,primary=False):
+        button=self.button(parent,text,command,primary)
+        button.config(disabledforeground="#676B76")
+        self.group_controls.append(button)
+        return button
     def render(self):
         header=tk.Frame(self,bg=BG,padx=26,pady=20); header.pack(fill="x")
         title=tk.Frame(header,bg=BG);title.pack(side="left")
-        self.label(title,"POE II  ·  V1.1",12,GOLD,bold=True).pack(anchor="w")
+        self.label(title,"POE II  ·  V1.1.1",12,GOLD,bold=True).pack(anchor="w")
         self.label(title,"Build Manager",25,bold=True).pack(anchor="w")
         self.button(header,"Configuración",self.settings).pack(side="right",padx=(8,0))
         self.button(header,"Copia de seguridad",self.backup).pack(side="right")
         body=tk.Frame(self,bg=BG,padx=26);body.pack(fill="both",expand=True)
         side=tk.Frame(body,bg=SIDE,width=260,padx=12,pady=16);side.pack(side="left",fill="y");side.pack_propagate(False)
-        self.label(side,"CATEGORÍAS",10,MUTED,SIDE,True).pack(anchor="w",padx=8,pady=(0,12))
+        self.label(side,"BUILDS",10,MUTED,SIDE,True).pack(anchor="w",padx=8,pady=(0,12))
         tree_frame=tk.Frame(side,bg=SIDE);tree_frame.pack(fill="both",expand=True)
         tree_scroll=ttk.Scrollbar(tree_frame,orient="vertical");tree_scroll.pack(side="right",fill="y")
         self.tree=ttk.Treeview(tree_frame,show="tree",selectmode="browse",yscrollcommand=tree_scroll.set)
         self.tree.pack(side="left",fill="both",expand=True);tree_scroll.config(command=self.tree.yview)
         self.tree.bind("<<TreeviewSelect>>",self.on_tree_select)
-        self.button(side,"+ Nueva categoría",lambda:self.add_group(False)).pack(fill="x",pady=(8,0))
-        self.button(side,"+ Nueva subcategoría",lambda:self.add_group(True)).pack(fill="x",pady=(4,0))
+        self.tree_example=self.label(tree_frame,"Ejemplo de nombre:\nMercenario de granadas",10,"#777B84",SIDE,justify="left",anchor="w")
+        self.button(side,"+ Crear build",self.add_group,True).pack(fill="x",pady=(8,0))
         row=tk.Frame(side,bg=SIDE);row.pack(fill="x",pady=(5,0))
-        self.button(row,"Renombrar",self.rename_group).pack(side="left",fill="x",expand=True)
-        self.button(row,"Eliminar",self.remove_group).pack(side="right",fill="x",expand=True)
+        self.group_button(row,"Renombrar",self.rename_group).pack(side="left",fill="x",expand=True)
+        self.group_button(row,"Eliminar",self.remove_group).pack(side="right",fill="x",expand=True)
         main=tk.Frame(body,bg=PANEL,padx=22,pady=18);main.pack(side="left",fill="both",expand=True,padx=(12,0))
         bar=tk.Frame(main,bg=PANEL);bar.pack(fill="x")
         self.heading=self.label(bar,"",20,TEXT,PANEL,True,anchor="w",wraplength=390,justify="left");self.heading.pack(side="left",fill="x",expand=True)
-        self.button(bar,"Importar builds",self.import_files,True).pack(side="right")
-        self.button(bar,"Importar existentes",self.import_existing).pack(side="right",padx=(0,6))
+        self.group_button(bar,"Importar archivos",self.import_files,True).pack(side="right")
+        self.group_button(bar,"Importar existentes",self.import_existing).pack(side="right",padx=(0,6))
         self.count=self.label(main,"",10,MUTED,PANEL);self.count.pack(anchor="w",pady=(5,12))
         list_frame=tk.Frame(main,bg=PANEL);list_frame.pack(fill="both",expand=True)
         scrollbar=ttk.Scrollbar(list_frame,orient="vertical");scrollbar.pack(side="right",fill="y")
@@ -79,15 +83,16 @@ class App(tk.Tk):
         self.listbox.pack(side="left",fill="both",expand=True)
         scrollbar.config(command=self.listbox.yview)
         self.listbox.bind("<Double-Button-1>",lambda e:self.activate(False))
+        self.empty_hint=self.label(list_frame,"",12,"#777B84","#15171B",justify="center")
         tools=tk.Frame(main,bg=PANEL);tools.pack(fill="x",pady=(10,12))
-        self.button(tools,"Renombrar",self.rename).pack(side="left")
-        self.button(tools,"Eliminar",self.remove).pack(side="left",padx=6)
-        self.button(tools,"Mover a…",self.move_selected).pack(side="left")
-        self.button(tools,"Duplicados",self.show_duplicates).pack(side="left",padx=6)
-        self.button(tools,"Abrir carpeta",self.open_library).pack(side="right")
+        self.group_button(tools,"Renombrar",self.rename).pack(side="left")
+        self.group_button(tools,"Eliminar",self.remove).pack(side="left",padx=6)
+        self.group_button(tools,"Mover a…",self.move_selected).pack(side="left")
+        self.group_button(tools,"Duplicados",self.show_duplicates).pack(side="left",padx=6)
+        self.group_button(tools,"Abrir carpeta",self.open_library).pack(side="right")
         actions=tk.Frame(main,bg=PANEL);actions.pack(fill="x")
-        self.button(actions,"Activar selección",lambda:self.activate(False),True).pack(side="left")
-        self.button(actions,"Activar categoría",lambda:self.activate(True)).pack(side="left",padx=6)
+        self.group_button(actions,"Activar selección",lambda:self.activate(False),True).pack(side="left")
+        self.group_button(actions,"Activar build",lambda:self.activate(True)).pack(side="left",padx=6)
         self.button(actions,"Desactivar",self.deactivate).pack(side="right")
         foot=tk.Frame(self,bg=BG,padx=26,pady=14);foot.pack(fill="x")
         self.status=self.label(foot,"",10,GREEN);self.status.pack(side="left")
@@ -105,6 +110,10 @@ class App(tk.Tk):
             self.tree.insert(parent,"end",iid=group,text=name,open=group in opened or not parent)
         if self.group and self.tree.exists(self.group):
             self.tree.selection_set(self.group);self.tree.see(self.group)
+        if self.manager.groups():
+            self.tree_example.place_forget()
+        else:
+            self.tree_example.place(x=13,y=16)
     def on_tree_select(self,event=None):
         items=self.tree.selection()
         if items and items[0]!=self.group:
@@ -112,37 +121,55 @@ class App(tk.Tk):
     def select_group(self,group):
         self.group=group;self.refresh_groups();self.refresh()
     def refresh(self):
-        self.heading.config(text=self.group.replace("/","  /  "))
-        self.names=[p.name for p in self.manager.builds(self.group)]
-        statuses=self.manager.active_statuses(self.group)
+        groups=self.manager.groups()
+        if self.group not in groups:
+            self.group=groups[0] if groups else None
+            self.refresh_groups()
+        for button in self.group_controls:
+            button.config(state="normal" if self.group else "disabled")
         self.listbox.delete(0,"end")
-        for idx,name in enumerate(self.names):
-            status=statuses[name]
-            prefix="● ACTIVA  " if status=="activa" else "◆ EXTERNA  " if status=="externa" else "   "
-            self.listbox.insert("end",prefix+name)
-            if status:self.listbox.itemconfig(idx,foreground=GREEN if status=="activa" else GOLD)
-        self.count.config(text=f"{len(self.names)} builds en esta carpeta · Ctrl o Mayús para seleccionar varias" if self.names else "Sin builds en esta carpeta. Importa archivos .build o ZIP.")
+        self.empty_hint.place_forget()
+        if self.group is None:
+            self.names=[]
+            self.heading.config(text="Tu biblioteca de builds")
+            self.count.config(text="Crea tu primera build para importar sus archivos.")
+            self.empty_hint.config(text="Tu biblioteca está vacía\n\nEjemplo: Mercenario de granadas")
+            self.empty_hint.place(relx=.5,rely=.5,anchor="center")
+        else:
+            self.heading.config(text=self.group.replace("/","  /  "))
+            self.names=[p.name for p in self.manager.builds(self.group)]
+            statuses=self.manager.active_statuses(self.group)
+            for idx,name in enumerate(self.names):
+                status=statuses[name]
+                prefix="● ACTIVA  " if status=="activa" else "◆ EXTERNA  " if status=="externa" else "   "
+                self.listbox.insert("end",prefix+name)
+                if status:self.listbox.itemconfig(idx,foreground=GREEN if status=="activa" else GOLD)
+            self.count.config(text=f"{len(self.names)} archivos · Ctrl o Mayús para seleccionar varios" if self.names else "Sin archivos. Importa un .build o ZIP.")
+            if not self.names:
+                self.empty_hint.config(text="Importa los archivos .build de tu guía\nEjemplo: Acto 1.build, Endgame.build")
+                self.empty_hint.place(relx=.5,rely=.5,anchor="center")
         self.status.config(text=f"● {self.manager.active_count()} gestionadas activas  ·  {len(self.manager.existing_builds())} externas en el juego")
     def selected(self):
         return [self.names[i] for i in self.listbox.curselection()]
-    def add_group(self,child):
-        name=simpledialog.askstring("Nueva subcategoría" if child else "Nueva categoría","Nombre:",parent=self)
+    def add_group(self):
+        name=simpledialog.askstring("Crear build","Nombre de tu build:\nEjemplo: Mercenario de granadas",parent=self)
         if name:
-            self.safely(lambda:self.select_group(self.manager.add_group(name.strip(),self.group if child else None)))
+            self.safely(lambda:self.select_group(self.manager.add_group(name.strip())))
     def rename_group(self):
-        name=simpledialog.askstring("Renombrar categoría","Nuevo nombre:",initialvalue=self.group.rsplit("/",1)[-1],parent=self)
+        name=simpledialog.askstring("Renombrar build","Nuevo nombre:",initialvalue=self.group.rsplit("/",1)[-1],parent=self)
         if name:self.safely(lambda:self.select_group(self.manager.rename_group(self.group,name)))
     def remove_group(self):
-        if not messagebox.askyesno("Eliminar categoría",f"¿Mover '{self.group}' y todas sus subcategorías a la papelera de la aplicación? Las copias activas se conservan hasta desactivar.",parent=self):return
+        if not messagebox.askyesno("Eliminar build",f"¿Mover '{self.group}' y todos sus archivos y subcarpetas a la papelera de la aplicación? Las copias activas se conservan hasta desactivar.",parent=self):return
         def action():
             self.manager.remove_group(self.group)
-            self.select_group(self.manager.groups()[0])
+            groups=self.manager.groups()
+            self.select_group(groups[0] if groups else None)
         self.safely(action)
     def move_selected(self):
         names=self.selected()
         if not names:return messagebox.showinfo("Mover builds","Selecciona al menos una build.",parent=self)
         targets=[g for g in self.manager.groups() if g!=self.group]
-        if not targets:return messagebox.showinfo("Mover builds","Crea otra categoría primero.",parent=self)
+        if not targets:return messagebox.showinfo("Mover builds","Crea otra build primero.",parent=self)
         dialog=tk.Toplevel(self);dialog.title("Mover builds");dialog.configure(bg=PANEL);dialog.geometry("420x390");dialog.transient(self);dialog.grab_set()
         self.label(dialog,"Selecciona la carpeta de destino",12,TEXT,PANEL,True).pack(anchor="w",padx=15,pady=12)
         items=tk.Listbox(dialog,bg=BG,fg=TEXT,selectbackground="#58482D",exportselection=False)
@@ -168,14 +195,16 @@ class App(tk.Tk):
             messagebox.showinfo("Duplicados","Se encontraron copias idénticas:\n"+"\n".join(f"{g} / {n}" for g,n in same) if same else "No hay otra copia idéntica en la biblioteca.",parent=self)
         self.safely(action)
     def import_files(self):
+        if self.group is None:return
         files=filedialog.askopenfilenames(parent=self,title="Importar builds",filetypes=[("Builds y ZIP","*.build *.zip"),("Todos","*.*")])
         if files:
             def action():
                 try: paths=self.manager.import_files(self.group,files)
                 finally:self.refresh()
-                messagebox.showinfo("Importación",f"{len(paths)} archivos importados.\n{len(self.manager.last_duplicates)} duplicados omitidos en esta categoría.",parent=self)
+                messagebox.showinfo("Importación",f"{len(paths)} archivos importados.\n{len(self.manager.last_duplicates)} duplicados omitidos en esta build.",parent=self)
             self.safely(action)
     def import_existing(self):
+        if self.group is None:return
         if not self.ensure_game():return
         def action():
             paths=self.manager.existing_builds()

@@ -55,12 +55,15 @@ class Manager:
         self.library.mkdir(exist_ok=True)
         self.config = self.base / "config.json"
         self.state = json.loads(self.config.read_text("utf-8")) if self.config.exists() else {"game":str(default_game()),"managed":{}}
-        # V1.0 used the very same folders and manifest. Do not move or recreate
-        # any existing category. Persist the schema marker for future launches.
-        if not self.config.exists() and not any(self.library.iterdir()):
-            for group in CLASSES:
-                (self.library / group).mkdir(exist_ok=True)
-        self.state["schema"] = 2
+        # Do not seed any categories. One-time migration removes only empty,
+        # standard groups created by older releases; custom or populated groups
+        # stay exactly where they are, including every .build and subfolder.
+        if self.state.get("schema",0)<3:
+            for name in CLASSES:
+                old=self.library/name
+                if old.is_dir() and not linked(old) and not any(old.iterdir()):
+                    old.rmdir()
+        self.state["schema"] = 3
         self.last_duplicates = []
         self.last_activation_skipped = []
         self.save()
@@ -92,7 +95,7 @@ class Manager:
         for part in group.split("/"):
             p=p / clean_name(part)
             if not p.is_dir() or linked(p):
-                raise ValueError("La categoría no existe.")
+                raise ValueError("La build no existe.")
         return p
     def add_group(self,name,parent=None):
         name=clean_name(name)
@@ -124,8 +127,6 @@ class Manager:
         return new
     def remove_group(self,group):
         p=self.group_path(group)
-        if not any(g!=group and not g.startswith(group+"/") for g in self.groups()):
-            raise ValueError("Conserva al menos una categoría.")
         trash=self.base/"Papelera"
         trash.mkdir(exist_ok=True)
         dest=self._unique(trash,p.name)

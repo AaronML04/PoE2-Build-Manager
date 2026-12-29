@@ -1,4 +1,4 @@
-# PoE II Build Manager · 1.1
+# PoE II Build Manager · 1.1.1
 
 Gestor de escritorio independiente para las guías locales de Path of Exile 2. No modifica el juego ni necesita acceso a tu cuenta.
 
@@ -14,12 +14,12 @@ Gestor de escritorio independiente para las guías locales de Path of Exile 2. N
 
 Ejecuta `Crear_EXE.cmd` en Windows. Requiere Python e Internet la primera vez para instalar PyInstaller en un entorno virtual local. Al acabar, tendrás `PoE2BuildManager.exe` en la misma carpeta. El EXE resultante no necesita Python ni Internet para las funciones del gestor. Windows puede mostrar una advertencia de SmartScreen porque no hay firma digital.
 
-## Novedades V1.1 y actualización
+## Novedades V1.1.1 y actualización
 
-Cierra la versión 1.0. Descarga el código desde la rama develop de GitHub, extrae el ZIP en una carpeta nueva y prueba con `python app.pyw`. Si funciona, genera un EXE nuevo con `Crear_EXE.cmd`. La aplicación reutiliza la misma biblioteca y configuración. Las categorías anteriores se conservan; no se reorganizan automáticamente.
+Cierra la versión 1.0. Descarga el código desde la rama develop de GitHub, extrae el ZIP en una carpeta nueva y prueba con `python app.pyw`. Si funciona, genera un EXE nuevo con `Crear_EXE.cmd`. La aplicación reutiliza la misma biblioteca y configuración. La actualización quita solo las categorías predeterminadas vacías de versiones anteriores. Las builds con datos, las categorías personalizadas y las subcarpetas existentes se conservan. Una instalación nueva empieza vacía.
 
-- Nueva categoría crea una carpeta principal; Nueva subcategoría la crea dentro de la seleccionada. Puedes renombrarlas o moverlas a Papelera.
-- Activar categoría activa únicamente las builds de la carpeta seleccionada; las subcategorías se activan independientemente.
+- Crear build crea una carpeta con el nombre que tú elijas. No se crean categorías predeterminadas ni subcategorías nuevas desde la interfaz; se conservan las antiguas. Puedes renombrar o eliminar cualquier build, incluida la última. Eliminar mueve a Papelera.
+- Activar build activa únicamente los archivos de la build seleccionada; las subcarpetas antiguas se activan independientemente.
 - Mover a… permite mover una o varias builds a otra carpeta. Si el destino contiene una build idéntica no se mueve esa copia.
 - Duplicados compara el contenido de la build seleccionada con el de la biblioteca. Importar evita duplicar contenido idéntico dentro de la carpeta seleccionada. Dos categorías pueden contener el mismo archivo para organizarlo de formas distintas.
 - Importar existentes muestra los archivos de BuildPlanner que no gestiona la aplicación. Elige la carpeta de destino y las builds. Por defecto conserva los originales.
@@ -49,4 +49,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.1 de desarrollo: lógica verificada mediante 19 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.1.1 de desarrollo: lógica verificada mediante 23 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
