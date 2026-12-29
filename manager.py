@@ -924,31 +924,187 @@ def wait_for_parent(pid):
             raise OSError("Close the application before updating.")
     finally:kernel.CloseHandle(handle)
 
-def run_update(target,revision,pid):
-    """Called in a separate console with the system Python, never in the GUI."""
-    import subprocess,sys
+UPDATE_STEPS = (
+    ("Preparar actualización","Prepare update"),
+    ("Descargar nueva versión","Download new version"),
+    ("Comprobar archivos y pruebas","Check files and tests"),
+    ("Compilar ejecutable","Build executable"),
+    ("Instalar actualización","Install update"),
+)
+
+def update_command(args,timeout,*,cwd=None,log=None,env=None):
+    """In GUI mode every subprocess (including cmd.exe) has no console.
+    Capture its output for an optional diagnostic panel, not the main screen."""
+    import subprocess
+    kwargs={"cwd":cwd,"timeout":timeout,"check":False,"text":True,"errors":"replace","env":env}
+    if log is not None:
+        kwargs.update(stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                      creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    result=subprocess.run(args,**kwargs)
+    if log is not None and result.stdout:log(result.stdout[-24000:])
+    if result.returncode:raise subprocess.CalledProcessError(result.returncode,args)
+    return result.stdout or ""
+
+def perform_update(target,revision,pid,progress,log):
+    """Transactional update shared by the console fallback and visual updater."""
+    import sys,subprocess
     target=Path(target).resolve()
-    if os.name!="nt":raise OSError("Windows updater only.")
     if not valid_revision(revision) or not (target/"manager.py").is_file():raise ValueError("Invalid update request.")
+    progress(0)
     wait_for_parent(pid)
     git=shutil.which("git")
     if not git:raise OSError("Git for Windows is required.")
+    # Pythonw itself might suppress Python test output. Use its console sibling
+    # (with CREATE_NO_WINDOW) where present; no command window is shown.
+    python=Path(sys.executable)
+    if python.name.lower()=="pythonw.exe" and python.with_name("python.exe").is_file():
+        python=python.with_name("python.exe")
     with tempfile.TemporaryDirectory(prefix="PoE2Update-") as tmp:
         stage=Path(tmp)/"source"
-        print("Descargando la revision de develop / Downloading develop...",flush=True)
-        subprocess.run([git,"clone","--depth","1","--single-branch","--branch","develop",UPDATE_REPO,str(stage)],check=True,timeout=180)
-        actual=subprocess.check_output([git,"-C",str(stage),"rev-parse","HEAD"],text=True,timeout=20).strip().lower()
+        progress(1)
+        update_command([git,"clone","--depth","1","--single-branch","--branch","develop",UPDATE_REPO,str(stage)],180,log=log,env=dict(os.environ,GIT_TERMINAL_PROMPT="0") if log is not None else None)
+        result=subprocess.run([git,"-C",str(stage),"rev-parse","HEAD"],capture_output=True,text=True,errors="replace",check=True,timeout=20,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        actual=result.stdout.strip().lower()
         if actual!=revision.lower():raise ValueError("La rama cambio; vuelve a buscar actualizaciones. / Branch changed; check again.")
-        print("Ejecutando pruebas / Running tests...",flush=True)
-        subprocess.run([sys.executable,"-m","unittest","-q"],cwd=stage,check=True,timeout=120)
-        print("Preparando el nuevo EXE / Building the new EXE...",flush=True)
-        subprocess.run(["cmd.exe","/d","/c","Crear_EXE.cmd","/quiet"],cwd=stage,check=True,timeout=1200)
-        print("Instalando / Installing...",flush=True)
+        progress(2)
+        update_command([str(python),"-m","unittest","-q"],120,cwd=stage,log=log)
+        progress(3)
+        update_command(["cmd.exe","/d","/c","Crear_EXE.cmd","/quiet"],1200,cwd=stage,log=log)
+        progress(4)
         install_update_files(stage,target,actual)
+    progress(len(UPDATE_STEPS))
+
+def run_update(target,revision,pid):
+    """Console fallback supported for existing installations."""
+    import subprocess
+    if os.name!="nt":raise OSError("Windows updater only.")
+    def stage(i):
+        if i<len(UPDATE_STEPS):print(UPDATE_STEPS[i][0]+"...",flush=True)
+    perform_update(target,revision,pid,stage,None)
     print("Actualizacion completada. / Update complete.",flush=True)
-    # Installation succeeded even if automatic reopening is unavailable.
-    try:subprocess.Popen([str(target/"PoE2BuildManager.exe")],cwd=target)
+    try:subprocess.Popen([str(Path(target)/"PoE2BuildManager.exe")],cwd=target)
     except OSError:print("Abre PoE2BuildManager.exe manualmente. / Open the EXE manually.")
+
+def visual_update(target,revision,pid,language,theme,ready):
+    """Independent, windowed updater; no Tk calls from the worker thread."""
+    import tkinter as tk
+    from tkinter import ttk
+    import queue,threading,subprocess
+    if os.name!="nt":raise OSError("Windows updater only.")
+    es=language!="en"
+    def l(a,b):return a if es else b
+    bg="#101318";panel="#1A2028";tile="#252D38";text="#F1F1F0";muted="#A0AAB8";green="#82D3A7";red="#F2A5AA"
+    accent={"gold":"#E5BE76","emerald":"#8CDBBA","violet":"#C6A7F2","crimson":"#F0A5A9"}.get(theme,"#E5BE76")
+    root=tk.Tk();root.title(l("Actualizando · Build Manager","Updating · Build Manager"));root.configure(bg=bg)
+    root.option_add("*Font",("Segoe UI",10));root.resizable(False,False)
+    icon=Path(target)/"app.ico"
+    try:root.iconbitmap(default=str(icon))
+    except tk.TclError:pass
+    width=min(560,root.winfo_screenwidth()-40)
+    frame=tk.Frame(root,bg=bg,padx=24,pady=20);frame.pack(fill="both",expand=True)
+    top=tk.Frame(frame,bg=bg);top.pack(fill="x")
+    emblem=tk.Canvas(top,width=50,height=50,bg=panel,highlightthickness=0)
+    emblem.pack(side="left",padx=(0,12))
+    emblem.create_polygon(25,5,45,25,25,45,5,25,outline=accent,fill="",width=2)
+    emblem.create_polygon(25,13,35,25,25,37,15,25,outline=accent,fill=accent)
+    title=tk.Frame(top,bg=bg);title.pack(side="left",fill="x",expand=True)
+    tk.Label(title,text="Build Manager",bg=bg,fg=text,font=("Segoe UI",19,"bold"),anchor="w").pack(fill="x")
+    subtitle=tk.Label(title,text=l("Actualizando aplicación","Updating application"),fg=muted,bg=bg,anchor="w")
+    subtitle.pack(fill="x")
+    tk.Frame(frame,bg="#313A47",height=1).pack(fill="x",pady=16)
+    status=tk.Label(frame,text=l("Preparando…","Preparing…"),bg=bg,fg=accent,font=("Segoe UI",13,"bold"),anchor="w",wraplength=width-55,justify="left")
+    status.pack(fill="x")
+    style=ttk.Style(root);style.theme_use("clam")
+    style.configure("Update.Horizontal.TProgressbar",background=accent,troughcolor=tile,bordercolor=tile,lightcolor=accent,darkcolor=accent,thickness=8)
+    bar=ttk.Progressbar(frame,mode="indeterminate",style="Update.Horizontal.TProgressbar")
+    bar.pack(fill="x",pady=(9,14));bar.start(14)
+    steps=tk.Frame(frame,bg=panel,padx=14,pady=12);steps.pack(fill="x")
+    indicators=[];states=[]
+    for i,(spanish,english) in enumerate(UPDATE_STEPS):
+        row=tk.Frame(steps,bg=panel);row.pack(fill="x",pady=4)
+        marker=tk.Label(row,text="○",fg=muted,bg=panel,width=3,font=("Segoe UI",12,"bold"));marker.pack(side="left")
+        tk.Label(row,text=l(spanish,english),bg=panel,fg=text,anchor="w").pack(side="left",fill="x",expand=True)
+        state=tk.Label(row,text=l("Pendiente","Pending"),fg=muted,bg=panel);state.pack(side="right")
+        indicators.append(marker);states.append(state)
+    note=tk.Label(frame,text=l("Tus builds y datos personales se conservan.","Your builds and personal data are preserved."),fg=muted,bg=bg,anchor="w",wraplength=width-55,justify="left")
+    note.pack(fill="x",pady=(12,0))
+    footer=tk.Frame(frame,bg=bg);footer.pack(fill="x",pady=(13,0))
+    logs=[]
+    detail=tk.Text(frame,bg=panel,fg=text,wrap="word",height=8,relief="flat",padx=8,pady=7,font=("Consolas",9),state="disabled")
+    showing=[False];done=[False];events=queue.Queue();active=[0];opened=[False]
+    def toggle_details():
+        if showing[0]:
+            detail.pack_forget();showing[0]=False;details.config(text=l("Ver detalles","Show details"))
+        else:
+            detail.pack(fill="both",expand=True,pady=(9,0));showing[0]=True;details.config(text=l("Ocultar detalles","Hide details"))
+        root.update_idletasks();root.geometry(f"{width}x{min(root.winfo_reqheight(),root.winfo_screenheight()-70)}")
+    details=tk.Button(footer,text=l("Ver detalles","Show details"),bg=tile,fg=muted,activebackground=panel,activeforeground=text,relief="flat",padx=12,pady=8,command=toggle_details)
+    details.pack(side="left")
+    def reopen():
+        if opened[0]:return
+        try:
+            subprocess.Popen([str(Path(target)/"PoE2BuildManager.exe")],cwd=target)
+            opened[0]=True;root.destroy()
+        except OSError as exc:note.config(text=str(exc),fg=red)
+    action=tk.Button(footer,text=l("Cerrar","Close"),bg=accent,fg=bg,activebackground=text,relief="flat",padx=14,pady=8,state="disabled",command=root.destroy)
+    action.pack(side="right")
+    def append_log(value):
+        logs.append(str(value))
+        detail.config(state="normal");detail.insert("end",str(value)+"\n")
+        if int(detail.index("end-1c").split(".")[0])>500:detail.delete("1.0","end-500lines")
+        detail.see("end");detail.config(state="disabled")
+    def set_stage(i):
+        active[0]=i
+        for n in range(len(UPDATE_STEPS)):
+            finished=n<i
+            current=n==i
+            indicators[n].config(text="✓" if finished else "●" if current else "○",fg=green if finished else accent if current else muted)
+            states[n].config(text=l("Listo","Done") if finished else l("En curso","In progress") if current else l("Pendiente","Pending"),fg=green if finished else accent if current else muted)
+        if i<len(UPDATE_STEPS):status.config(text=l(*UPDATE_STEPS[i])+f"  ·  {i+1}/{len(UPDATE_STEPS)}")
+    def worker():
+        try:
+            perform_update(target,revision,pid,lambda i:events.put(("progress",i)),lambda value:events.put(("log",value)))
+            events.put(("success",None))
+        except Exception as exc:events.put(("error",str(exc)))
+    def poll():
+        try:
+            while True:
+                kind,value=events.get_nowait()
+                if kind=="progress":set_stage(value)
+                elif kind=="log":append_log(value)
+                elif kind=="success":
+                    bar.stop();bar.config(mode="determinate",maximum=100,value=100)
+                    status.config(text=l("Actualización completada","Update complete"),fg=green)
+                    note.config(text=l("La nueva versión está lista. Se abrirá automáticamente.","The new version is ready. It will open automatically."))
+                    done[0]=True;action.config(text=l("Abrir app","Open app"),state="normal",command=reopen)
+                    root.after(1600,reopen)
+                elif kind=="error":
+                    bar.stop();bar.config(mode="determinate",value=0)
+                    status.config(text=l("No se pudo completar","Update failed"),fg=red)
+                    if active[0]<len(states):
+                        indicators[active[0]].config(text="!",fg=red);states[active[0]].config(text=l("Error","Failed"),fg=red)
+                    append_log(value)
+                    note.config(text=l("No se ha modificado la biblioteca. Consulta el detalle del error; si hay una recuperación pendiente, no borres sus archivos.","The library was not changed. See the error details; if recovery is pending, do not delete recovery files."),fg=red)
+                    done[0]=True;action.config(state="normal",text=l("Cerrar","Close"),command=root.destroy)
+                    if not showing[0]:toggle_details()
+        except queue.Empty:pass
+        if not done[0]:root.after(120,poll)
+    root.protocol("WM_DELETE_WINDOW",lambda:root.destroy() if done[0] else None)
+    root.update_idletasks();height=min(root.winfo_reqheight(),root.winfo_screenheight()-70)
+    root.geometry(f"{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}+{max(0,(root.winfo_screenheight()-height)//2)}")
+    root.update()
+    try:
+        import ctypes
+        from ctypes import wintypes
+        find=ctypes.windll.user32.GetParent;find.argtypes=[wintypes.HWND];find.restype=wintypes.HWND
+        hwnd=find(root.winfo_id()) or root.winfo_id()
+        flag=ctypes.c_int(1)
+        for attr in (20,19):
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd),attr,ctypes.byref(flag),ctypes.sizeof(flag))==0:break
+    except Exception:pass
+    # Readiness handshake: the parent only closes once a real window exists.
+    Path(ready).write_text("ready",encoding="ascii")
+    threading.Thread(target=worker,daemon=True).start();root.after(100,poll);root.mainloop()
 
 if __name__=="__main__":
     import sys
@@ -960,6 +1116,8 @@ if __name__=="__main__":
             try:input("Pulsa Enter para cerrar / Press Enter to close...")
             except EOFError:pass
             sys.exit(1)
+    elif len(sys.argv)==8 and sys.argv[1]=="--update-ui":
+        visual_update(sys.argv[2],sys.argv[3],int(sys.argv[4]),sys.argv[5],sys.argv[6],sys.argv[7])
     elif len(sys.argv)==5 and sys.argv[1]=="--uninstall":
         success=False
         try:success=run_uninstall(sys.argv[2],sys.argv[3],int(sys.argv[4]))

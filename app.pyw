@@ -1,5 +1,5 @@
-"""PoE II Build Manager — desktop interface, v1.4.1."""
-import os, subprocess, webbrowser, sys, shutil, threading, queue, math, tempfile
+"""PoE II Build Manager — desktop interface, v1.4.2."""
+import os, subprocess, webbrowser, sys, shutil, threading, queue, math, tempfile, time
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -8,7 +8,8 @@ from manager import (Manager, filter_files, search_key, PROGRESS_STAGES, PROFILE
                      safe_guide_url, read_build, build_guide, build_entries, build_levels, check_update, THEMES, MAX_COVER, encode_cover,
                      progress_fraction, skill_icon_key, clean_generated_files)
 
-BG="#101216"; PANEL="#191D24"; SIDE="#14171D"; TILE="#222831"; GOLD="#E5BE76"; TEXT="#F4F0E9"; MUTED="#A1A7B1"; BORDER="#303844"; GREEN="#80C59B"; DEEP="#111419"
+BG="#0D1015"; PANEL="#151A22"; SIDE="#131820"; TILE="#1D2530"; GOLD="#E5BE76"; TEXT="#F1F2F4"; MUTED="#A3ADBA"; BORDER="#303A47"; GREEN="#87D6AA"; DEEP="#10141B"
+SURFACE="#202936";SOFT="#2B3543";DANGER="#F1A2A7"
 
 # Dark palettes keep contrast readable; users choose a preferred accent.
 PALETTES={
@@ -43,7 +44,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.4.1")
+        self.title("PoE II · Build Manager 1.4.2")
         if os.name=="nt":
             try:
                 import ctypes
@@ -53,8 +54,8 @@ class App(tk.Tk):
         if icon.exists():
             try:self.iconbitmap(default=str(icon))
             except tk.TclError:pass
-        w=min(1120,self.winfo_screenwidth()-32);h=min(680,self.winfo_screenheight()-100)
-        self.geometry(f"{w}x{h}");self.minsize(min(900,w),min(560,h))
+        w=min(1190,self.winfo_screenwidth()-32);h=min(740,self.winfo_screenheight()-100)
+        self.geometry(f"{w}x{h}");self.minsize(min(900,w),min(580,h))
         self.configure(bg=BG);self.option_add("*Font",("Segoe UI",10))
         self.manager=Manager()
         self.theme=self.manager.preference("theme","gold")
@@ -98,18 +99,18 @@ class App(tk.Tk):
         self.style.configure("Slim.Vertical.TScrollbar",background="#353B46",troughcolor=DEEP,bordercolor=DEEP,lightcolor="#353B46",darkcolor="#353B46",arrowcolor=MUTED,arrowsize=9,borderwidth=0)
         self.style.map("Slim.Vertical.TScrollbar",background=[("active","#525966"),("pressed","#626A77")])
         self.style.layout("Clean.Treeview",[("Treeview.treearea",{"sticky":"nswe"})])
-        self.style.configure("Clean.Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
+        self.style.configure("Clean.Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=42,borderwidth=0,font=("Segoe UI",10))
         self.style.map("Clean.Treeview",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
-        self.style.configure("Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
+        self.style.configure("Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=42,borderwidth=0,font=("Segoe UI",10))
         self.style.map("Treeview",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
-        self.style.configure("TCombobox",fieldbackground=TILE,background=TILE,foreground=TEXT,arrowcolor=GOLD,bordercolor=BORDER,padding=6)
+        self.style.configure("TCombobox",fieldbackground=TILE,background=TILE,foreground=TEXT,arrowcolor=GOLD,bordercolor=BORDER,padding=7)
         self.style.map("TCombobox",fieldbackground=[("readonly",TILE)],foreground=[("readonly",TEXT)])
         self.style.configure("Build.Horizontal.TProgressbar",troughcolor=DEEP,background=GOLD,bordercolor=DEEP,lightcolor=GOLD,darkcolor=GOLD,thickness=7)
 
     def paint_update_button(self):
         if not hasattr(self,"update_button"):return
         update=self.update_state=="available"
-        label=self.l("↑ Actualizar app","↑ Update app") if update else self.l("Comprobando…","Checking…") if self.update_state=="checking" else self.l("Actualizaciones","Updates")
+        label=self.l("↑ Actualizar app","↑ Update app") if update else self.l("Comprobando…","Checking…") if self.update_state=="checking" else self.l("Abriendo…","Opening…") if self.update_state=="launching" else self.l("Actualizaciones","Updates")
         self.update_button.config(text=label,bg=GOLD if update else TILE,fg=BG if update else TEXT)
 
     def start_update_check(self,manual=False):
@@ -135,6 +136,7 @@ class App(tk.Tk):
         if manual:self.show_update_result()
 
     def update_clicked(self):
+        if self.update_state=="launching":return
         if self.update_state=="available":self.show_update_result()
         else:self.start_update_check(True)
 
@@ -153,28 +155,45 @@ class App(tk.Tk):
 
     def launch_update(self):
         title=self.l("Actualizaciones","Updates")
+        if self.cleanup_running:
+            self.info(title,self.l("Espera a que termine la limpieza de archivos.","Wait for file cleanup to finish."));return
         worker=self.install_dir/"manager.py"
-        py=shutil.which("py")
-        python=shutil.which("python")
-        command=[py,"-3"] if py else [python] if python else []
+        pyw=shutil.which("pyw");pythonw=shutil.which("pythonw")
+        py=shutil.which("py");python=shutil.which("python")
+        command=[pyw,"-3"] if pyw else [pythonw] if pythonw else [py,"-3"] if py else [python] if python else []
         if os.name!="nt" or not command or not worker.is_file():
             self.info(title,self.l("Se necesitan Python, Git y los archivos de la instalación. Usa Actualizar.cmd junto a la app.","Python, Git and the installation files are needed. Use Actualizar.cmd next to the app."))
             return
-        # A PyInstaller process can have its extraction directory in the
-        # Windows DLL search path. Do not pass that context to system Python.
         env={k:v for k,v in os.environ.items() if not k.startswith("_PYI_") and k not in ("_MEIPASS2","PYTHONHOME","PYTHONPATH")}
         env["PYINSTALLER_RESET_ENVIRONMENT"]="1"
+        handshake=None
         try:
+            handshake=Path(tempfile.mkdtemp(prefix="PoE2UpdateUI-"))
+            ready=handshake/"ready"
             if getattr(sys,"frozen",False):
                 import ctypes
                 ctypes.windll.kernel32.SetDllDirectoryW(None)
             try:
-                subprocess.Popen(command+[str(worker),"--update",str(self.install_dir),self.update_revision,str(os.getpid())],cwd=self.install_dir,env=env,creationflags=subprocess.CREATE_NEW_CONSOLE)
+                process=subprocess.Popen(command+[str(worker),"--update-ui",str(self.install_dir),self.update_revision,str(os.getpid()),self.lang,self.theme,str(ready)],cwd=self.install_dir,env=env,creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             finally:
                 if getattr(sys,"frozen",False):ctypes.windll.kernel32.SetDllDirectoryW(str(sys._MEIPASS))
         except OSError as exc:
+            if handshake:shutil.rmtree(handshake,ignore_errors=True)
             self.info(title,str(exc));return
-        self.destroy()
+        self.update_state="launching";self.paint_update_button()
+        started=time.monotonic()
+        def await_window():
+            if ready.is_file():
+                shutil.rmtree(handshake,ignore_errors=True)
+                self.destroy();return
+            if (process.poll() not in (None,0)) or time.monotonic()-started>12:
+                if process.poll() is None:process.terminate()
+                shutil.rmtree(handshake,ignore_errors=True)
+                self.update_state="available";self.paint_update_button()
+                self.info(title,self.l("No se pudo abrir la ventana de actualización. La app sigue intacta. Puedes reintentar o usar Actualizar.cmd.","The update window could not open. Your app is unchanged. Retry or use Actualizar.cmd."))
+                return
+            self.after(150,await_window)
+        self.after(150,await_window)
 
     def l(self,es,en):
         return en if self.lang=="en" else es
@@ -182,8 +201,17 @@ class App(tk.Tk):
         return tk.Label(parent,text=text,font=("Segoe UI",size,"bold" if bold else "normal"),fg=color,bg=bg,**kw)
     def button(self,parent,text,command,primary=False,group=False,**kw):
         b=tk.Button(parent,text=text,command=command,bg=GOLD if primary else TILE,fg=BG if primary else TEXT,
-                    activebackground=ACCENT_LIGHT if primary else BORDER,activeforeground=BG if primary else TEXT,
-                    disabledforeground="#646B76",relief="flat",bd=0,padx=12,pady=8,cursor="hand2",font=("Segoe UI",10,"bold" if primary else "normal"),**kw)
+                    activebackground=ACCENT_LIGHT if primary else SOFT,activeforeground=BG if primary else TEXT,
+                    disabledforeground="#737E8C",relief="flat",bd=0,padx=12,pady=8,cursor="hand2",font=("Segoe UI",10,"bold" if primary else "normal"),
+                    highlightthickness=0,takefocus=1,**kw)
+        def enter(event):
+            if str(b.cget("state"))!="disabled":
+                b._hover_bg=b.cget("bg");b.config(bg=ACCENT_LIGHT if b._hover_bg==GOLD else SOFT if b._hover_bg==TILE else b._hover_bg)
+        def leave(event):
+            if hasattr(b,"_hover_bg"):
+                before=b._hover_bg;del b._hover_bg
+                if b.cget("bg") in (ACCENT_LIGHT,SOFT):b.config(bg=before)
+        b.bind("<Enter>",enter,add="+");b.bind("<Leave>",leave,add="+")
         if group:self.group_controls.append(b)
         return b
     def entry(self,parent,var):
@@ -211,12 +239,13 @@ class App(tk.Tk):
         parent=parent or self
         dlg=tk.Toplevel(parent);dlg.withdraw();dlg.title(title);dlg.configure(bg=PANEL)
         dlg.transient(parent);dlg.resizable(False,False)
+        tk.Frame(dlg,bg=GOLD,height=3).pack(fill="x",side="top")
         dlg._dialog_width=width
         dlg.bind("<Escape>",lambda e:dlg.destroy())
         return dlg
     def center_modal(self,dlg,parent):
         dlg.update_idletasks()
-        width=dlg._dialog_width;height=dlg.winfo_reqheight()
+        width=min(dlg._dialog_width,dlg.winfo_screenwidth()-32);height=min(dlg.winfo_reqheight(),dlg.winfo_screenheight()-70)
         x=parent.winfo_rootx()+(parent.winfo_width()-width)//2
         y=parent.winfo_rooty()+(parent.winfo_height()-height)//2
         x=max(0,min(x,dlg.winfo_screenwidth()-width));y=max(0,min(y,dlg.winfo_screenheight()-height-40))
@@ -228,22 +257,34 @@ class App(tk.Tk):
         if focus is not None:focus.focus_set()
         dlg.wait_window()
         if previous is not None and previous.winfo_exists():previous.grab_set()
+    def modal_heading(self,parent,title,icon=None,subtitle=None):
+        row=tk.Frame(parent,bg=PANEL);row.pack(fill="x",pady=(0,16))
+        if icon is not None:
+            badge=tk.Label(row,text=icon,bg=SELECT,fg=GOLD,width=3,height=2,font=("Segoe UI",17,"bold"))
+            badge.pack(side="left",padx=(0,12))
+        copy=tk.Frame(row,bg=PANEL);copy.pack(side="left",fill="x",expand=True)
+        self.text(copy,title,19,TEXT,PANEL,True,wraplength=390,justify="left",anchor="w").pack(fill="x")
+        if subtitle:self.text(copy,subtitle,10,MUTED,PANEL,wraplength=385,justify="left",anchor="w").pack(fill="x",pady=(4,0))
+        return row
+
     def ask_name(self,title,prompt,initialvalue="",parent=None):
-        parent=parent or self;dlg=self.modal_window(title,470,parent)
+        parent=parent or self;dlg=self.modal_window(title,480,parent)
         result=[None];body=tk.Frame(dlg,bg=PANEL,padx=24,pady=22);body.pack(fill="both",expand=True)
         hero=tk.Frame(body,bg=PANEL);hero.pack(fill="x",pady=(0,18))
-        preview=tk.Label(hero,bg=PANEL);preview.pack(side="left",padx=(0,12))
-        self.text(hero,title,19,TEXT,PANEL,True,wraplength=310,justify="left").pack(side="left")
+        preview=tk.Label(hero,bg=SELECT,padx=7,pady=7);preview.pack(side="left",padx=(0,14))
+        desc=tk.Frame(hero,bg=PANEL);desc.pack(side="left",fill="x",expand=True)
+        self.text(desc,title,20,TEXT,PANEL,True,wraplength=315,justify="left",anchor="w").pack(fill="x")
         question,_,example=prompt.partition("\n")
-        self.text(body,question,10,MUTED,PANEL).pack(anchor="w",pady=(0,7))
+        self.text(body,question.rstrip(":"),10,MUTED,PANEL,anchor="w").pack(fill="x",pady=(0,6))
         var=tk.StringVar(value=initialvalue)
-        entry=self.entry(body,var);entry.pack(fill="x",ipady=9)
-        self.text(body,example or self.l("Elige un nombre que puedas reconocer fácilmente.","Choose a name you can easily recognize."),9,"#7F8793",PANEL,wraplength=410,justify="left").pack(anchor="w",pady=(7,17))
+        entry=self.entry(body,var);entry.pack(fill="x",ipady=10)
+        if example:self.text(body,example,9,MUTED,PANEL,wraplength=410,justify="left").pack(anchor="w",pady=(6,0))
+        tk.Frame(body,bg=BORDER,height=1).pack(fill="x",pady=(18,13))
         row=tk.Frame(body,bg=PANEL);row.pack(fill="x")
         def submit(event=None):
             value=var.get().strip()
             if value:result[0]=value;dlg.destroy()
-        ok=self.button(row,self.l("Guardar","Save") if initialvalue else self.l("Crear build","Create build"),submit,True);ok.pack(side="right")
+        ok=self.button(row,self.l("Guardar cambios","Save changes") if initialvalue else self.l("Crear build","Create build"),submit,True);ok.pack(side="right")
         self.button(row,self.l("Cancelar","Cancel"),dlg.destroy).pack(side="right",padx=8)
         def preview_name(*args):
             key=icon_key(var.get())
@@ -254,19 +295,28 @@ class App(tk.Tk):
         if initialvalue:entry.selection_range(0,"end")
         self.wait_modal(dlg,parent)
         return result[0]
+
     def notice(self,title,body,parent=None,confirm=False):
-        parent=parent or self;dlg=self.modal_window(title,480,parent);result=[False]
-        pane=tk.Frame(dlg,bg=PANEL,padx=23,pady=22);pane.pack(fill="both",expand=True)
-        self.text(pane,title,18,TEXT,PANEL,True,wraplength=430,justify="left").pack(anchor="w",pady=(0,12))
+        parent=parent or self;dlg=self.modal_window(title,510,parent);result=[False]
+        pane=tk.Frame(dlg,bg=PANEL,padx=24,pady=20);pane.pack(fill="both",expand=True)
+        destructive=confirm and any(word in title.lower() for word in ("eliminar","desinstalar","delete","uninstall"))
+        self.modal_heading(pane,title,"!" if confirm else "i")
+        message=tk.Frame(pane,bg=DEEP,padx=13,pady=12,highlightbackground=BORDER,highlightthickness=1);message.pack(fill="both",expand=True)
         if len(body)>420 or body.count("\n")>6:
-            content=tk.Text(pane,bg=DEEP,fg=TEXT,relief="flat",bd=0,wrap="word",height=9,width=47,padx=9,pady=8,highlightthickness=0)
-            content.insert("1.0",body);content.config(state="disabled");content.pack(fill="x")
-        else:self.text(pane,body,11,MUTED,PANEL,wraplength=426,justify="left",anchor="w").pack(fill="x")
-        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x",pady=(20,0))
+            content=tk.Text(message,bg=DEEP,fg=TEXT,relief="flat",bd=0,wrap="word",height=9,width=43,padx=2,pady=3,highlightthickness=0)
+            scroll=ttk.Scrollbar(message,orient="vertical",style="Slim.Vertical.TScrollbar",command=content.yview)
+            scroll.pack(side="right",fill="y");content.pack(side="left",fill="both",expand=True);content.config(yscrollcommand=scroll.set)
+            content.insert("1.0",body);content.config(state="disabled")
+        else:self.text(message,body,11,TEXT,DEEP,wraplength=420,justify="left",anchor="w").pack(fill="x")
+        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x",pady=(17,0))
         def yes(event=None):result[0]=True;dlg.destroy()
         ok=self.button(row,self.l("Confirmar","Confirm") if confirm else self.l("Aceptar","OK"),yes,True);ok.pack(side="right")
-        if confirm:self.button(row,self.l("Cancelar","Cancel"),dlg.destroy).pack(side="right",padx=8)
-        dlg.bind("<Return>",yes);dlg._initial_focus=ok
+        if destructive:ok.config(bg="#542D32",fg="#FFD1D1",activebackground="#743E44",activeforeground=TEXT)
+        if confirm:
+            cancel=self.button(row,self.l("Cancelar","Cancel"),dlg.destroy);cancel.pack(side="right",padx=8)
+            dlg._initial_focus=cancel if destructive else ok
+        else:dlg._initial_focus=ok
+        if not destructive:dlg.bind("<Return>",yes)
         self.wait_modal(dlg,parent);return result[0]
     def info(self,title,body,parent=None):
         self.notice(title,body,parent)
@@ -281,30 +331,31 @@ class App(tk.Tk):
         self.group_controls=[]
         self.group_query=tk.StringVar();self.file_query=tk.StringVar()
         self.favorite_only=False;self.status_filter="all";self.card_selected=set();self.card_anchor=None
-        header=tk.Frame(self,bg=BG,padx=22,pady=12);header.pack(fill="x")
-        brand=tk.Frame(header,bg=BG);brand.pack(side="left")
-        if "rune" in self.small_images:tk.Label(brand,image=self.small_images["rune"],bg=BG).pack(side="left",padx=(0,10))
-        self.text(brand,"Build Manager",21,TEXT,BG,True).pack(side="left")
-        self.text(brand,"1.4.1",9,GOLD,BG).pack(side="left",padx=10)
-        self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(6,0))
+        header=tk.Frame(self,bg=SIDE,padx=20,pady=11);header.pack(fill="x")
+        brand=tk.Frame(header,bg=SIDE);brand.pack(side="left")
+        if "rune" in self.images:tk.Label(brand,image=self.images["rune"],bg=SIDE).pack(side="left",padx=(0,9))
+        brand_copy=tk.Frame(brand,bg=SIDE);brand_copy.pack(side="left")
+        self.text(brand_copy,"Build Manager",20,TEXT,SIDE,True,anchor="w").pack(fill="x")
+        self.text(brand_copy,"POE II  ·  1.4.2",9,GOLD,SIDE,anchor="w").pack(fill="x")
+        self.button(header,self.l("⚙ Ajustes","⚙ Settings"),self.settings).pack(side="right",padx=(6,0))
         self.update_button=self.button(header,self.l("Actualizaciones","Updates"),self.update_clicked)
         self.update_button.pack(side="right",padx=(6,0))
         self.paint_update_button()
-        self.button(header,self.l("Copia de seguridad","Backup"),self.backup).pack(side="right",padx=(6,0))
+        self.button(header,self.l("Respaldo","Backup"),self.backup).pack(side="right",padx=(6,0))
         self.button(header,"ES / EN",lambda:self.change_language(1 if self.lang=="es" else 0)).pack(side="right",padx=(6,0))
-        self.sidebar_toggle=self.button(header,self.l("☰ Panel","☰ Sidebar"),self.toggle_sidebar)
+        self.sidebar_toggle=self.button(header,"☰",self.toggle_sidebar)
         self.sidebar_toggle.pack(side="right",padx=(6,0))
-        tk.Frame(self,bg=BORDER,height=1).pack(fill="x",padx=22)
-        foot=tk.Frame(self,bg=BG,padx=22,pady=9);foot.pack(side="bottom",fill="x")
-        self.status=self.text(foot,"",10,MUTED,BG);self.status.pack(side="left")
-        self.button(foot,self.l("Abrir BuildPlanner","Open BuildPlanner"),self.open_game).pack(side="right")
-        self.button(foot,self.l("Actualizar vista","Refresh view"),lambda:self.safely(self.refresh)).pack(side="right",padx=6)
-        body=tk.Frame(self,bg=BG,padx=22,pady=14);body.pack(fill="both",expand=True)
-        self.sidebar=tk.Frame(body,bg=SIDE,width=238,padx=14,pady=15);self.sidebar.pack_propagate(False)
+        tk.Frame(self,bg=BORDER,height=1).pack(fill="x")
+        foot=tk.Frame(self,bg=SIDE,padx=20,pady=8);foot.pack(side="bottom",fill="x")
+        self.status=self.text(foot,"",10,MUTED,SIDE);self.status.pack(side="left")
+        self.button(foot,self.l("↗ BuildPlanner","↗ BuildPlanner"),self.open_game).pack(side="right")
+        self.button(foot,self.l("↻ Actualizar vista","↻ Refresh view"),lambda:self.safely(self.refresh)).pack(side="right",padx=6)
+        body=tk.Frame(self,bg=BG,padx=14,pady=14);body.pack(fill="both",expand=True)
+        self.sidebar=tk.Frame(body,bg=SIDE,width=244,padx=13,pady=15,highlightbackground=BORDER,highlightthickness=1);self.sidebar.pack_propagate(False)
         if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",padx=(0,14))
         top=tk.Frame(self.sidebar,bg=SIDE);top.pack(fill="x")
         self.text(top,self.l("Mis builds","My builds"),15,TEXT,SIDE,True).pack(side="left")
-        self.group_count=self.text(top,"0",10,GOLD,SIDE);self.group_count.pack(side="right")
+        self.group_count=self.text(top,"0",10,GOLD,SELECT,padx=8,pady=3);self.group_count.pack(side="right")
         self.button(self.sidebar,self.l("+ Crear build","+ Create build"),self.add_group,True).pack(fill="x",pady=(14,12))
         self.side_filters=tk.Frame(self.sidebar,bg=SIDE)
         self.side_filters.pack(fill="x")
@@ -328,42 +379,46 @@ class App(tk.Tk):
         self.button(self.side_manage,self.l("Renombrar","Rename"),self.rename_group,group=True).pack(side="left",fill="x",expand=True,padx=(0,4))
         self.button(self.side_manage,self.l("Eliminar","Delete"),self.remove_group,group=True).pack(side="left",fill="x",expand=True)
 
-        self.main=tk.Frame(body,bg=PANEL,padx=20,pady=18);self.main.pack(side="left",fill="both",expand=True)
-        self.welcome=tk.Frame(self.main,bg=PANEL)
+        self.main=tk.Frame(body,bg=BG,padx=3,pady=1);self.main.pack(side="left",fill="both",expand=True)
+        self.welcome=tk.Frame(self.main,bg=PANEL,highlightthickness=1,highlightbackground=BORDER)
         center=tk.Frame(self.welcome,bg=PANEL)
-        center.place(relx=.5,rely=.46,anchor="center")
+        center.place(relx=.5,rely=.48,anchor="center")
         if "rune" in self.images:tk.Label(center,image=self.images["rune"],bg=PANEL).pack(pady=(0,14))
         self.welcome_title=self.text(center,self.l("Crea tu primera build","Create your first build"),24,TEXT,PANEL,True,justify="center");self.welcome_title.pack()
         self.welcome_copy=self.text(center,self.l("Ponle un nombre a tu build e importa los archivos de tu guía.","Name your build and import its guide files."),11,MUTED,PANEL,wraplength=370,justify="center");self.welcome_copy.pack(pady=(8,20))
         self.welcome_create=self.button(center,self.l("+ Crear build","+ Create build"),self.add_group,True);self.welcome_create.pack(ipadx=18,ipady=3)
         self.welcome_example=self.text(center,self.l("Ej.: Mercenario de granadas","e.g. Grenade Mercenary"),10,"#727985",PANEL);self.welcome_example.pack(pady=(10,0))
 
-        self.work=tk.Frame(self.main,bg=PANEL)
-        hero=tk.Frame(self.work,bg=PANEL);hero.pack(fill="x",pady=(0,13))
-        self.hero_icon=tk.Label(hero,bg=PANEL);self.hero_icon.pack(side="left",padx=(0,14))
+        self.work=tk.Frame(self.main,bg=BG)
+        hero_shell=tk.Frame(self.work,bg=PANEL,highlightbackground=BORDER,highlightthickness=1);hero_shell.pack(fill="x",pady=(0,13))
+        tk.Frame(hero_shell,bg=GOLD,width=4).pack(side="left",fill="y")
+        hero=tk.Frame(hero_shell,bg=PANEL,padx=14,pady=12);hero.pack(side="left",fill="both",expand=True)
+        self.hero_icon=tk.Label(hero,bg=SELECT,padx=8,pady=8);self.hero_icon.pack(side="left",padx=(0,14))
         details=tk.Frame(hero,bg=PANEL);details.pack(side="left",fill="x",expand=True)
-        self.heading=self.text(details,"",21,TEXT,PANEL,True,anchor="w",wraplength=325,justify="left");self.heading.pack(fill="x")
+        self.heading=self.text(details,"",20,TEXT,PANEL,True,anchor="w",wraplength=285,justify="left");self.heading.pack(fill="x")
         self.count=self.text(details,"",10,MUTED,PANEL,anchor="w");self.count.pack(fill="x",pady=(4,0))
         progress_row=tk.Frame(details,bg=PANEL);progress_row.pack(fill="x",pady=(5,0))
         self.progress_bar=ttk.Progressbar(progress_row,style="Build.Horizontal.TProgressbar",maximum=100,length=105)
         self.progress_bar.pack(side="left")
         self.progress_label=self.text(progress_row,"",9,GOLD,PANEL);self.progress_label.pack(side="left",padx=7)
-        self.favorite_button=self.button(hero,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(side="right")
-        self.button(hero,self.l("Detalles","Details"),self.show_details,group=True).pack(side="right",padx=(0,7))
-        imports=tk.Frame(self.work,bg=PANEL);imports.pack(fill="x",pady=(0,12))
-        self.button(imports,self.l("+ Importar archivos","+ Import files"),self.import_files,True,group=True).pack(side="left")
-        self.button(imports,self.l("Desde BuildPlanner","From BuildPlanner"),self.import_existing,group=True).pack(side="left",padx=7)
-        self.button(imports,self.l("Abrir carpeta","Open folder"),self.open_library,group=True).pack(side="right")
-        toolbar=tk.Frame(self.work,bg=PANEL);toolbar.pack(fill="x",pady=(0,8))
-        self.text(toolbar,self.l("Buscar","Search"),9,MUTED,PANEL).pack(side="left",padx=(0,7))
+        actions=tk.Frame(hero,bg=PANEL);actions.pack(side="right",padx=(8,0))
+        self.button(actions,self.l("Ver detalles","View details"),self.show_details,True,group=True).pack(fill="x")
+        self.favorite_button=self.button(actions,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(fill="x",pady=(5,0))
+        imports=tk.Frame(self.work,bg=BG);imports.pack(fill="x",pady=(0,9))
+        self.text(imports,self.l("Archivos","Files"),16,TEXT,BG,True).pack(side="left")
+        self.button(imports,self.l("+ Importar","+ Import"),self.import_files,True,group=True).pack(side="right")
+        self.button(imports,self.l("Desde el juego","From game"),self.import_existing,group=True).pack(side="right",padx=6)
+        self.button(imports,self.l("Carpeta","Folder"),self.open_library,group=True).pack(side="right")
+        toolbar=tk.Frame(self.work,bg=BG);toolbar.pack(fill="x",pady=(0,8))
+        self.text(toolbar,self.l("Buscar","Search"),10,MUTED,BG).pack(side="left",padx=(0,7))
         self.entry(toolbar,self.file_query).pack(side="left",fill="x",expand=True,ipady=5,padx=(0,8))
         self.list_btn=self.button(toolbar,self.l("Lista","List"),lambda:self.set_view("list"));self.list_btn.pack(side="right",padx=(4,0))
         self.cards_btn=self.button(toolbar,self.l("Tarjetas","Cards"),lambda:self.set_view("cards"));self.cards_btn.pack(side="right")
-        filters=tk.Frame(self.work,bg=PANEL);filters.pack(fill="x",pady=(0,10))
+        filters=tk.Frame(self.work,bg=BG);filters.pack(fill="x",pady=(0,10))
         self.status_buttons=[]
         for i,name in enumerate((self.l("Todos","All"),self.l("Activos","Active"),self.l("Externos","External"),self.l("Inactivos","Inactive"))):
             b=self.button(filters,name,lambda i=i:self.set_status_filter(i));b.pack(side="left",padx=(0,5));self.status_buttons.append(b)
-        self.selection_status=self.text(filters,"",10,MUTED,PANEL);self.selection_status.pack(side="right")
+        self.selection_status=self.text(filters,"",10,MUTED,BG);self.selection_status.pack(side="right")
 
         self.host=tk.Frame(self.work,bg=DEEP,highlightbackground=BORDER,highlightthickness=1);self.host.pack(fill="both",expand=True)
         self.list_frame=tk.Frame(self.host,bg=DEEP)
@@ -385,9 +440,9 @@ class App(tk.Tk):
         self.canvas.bind("<Configure>",self.resize_cards)
         self.canvas.bind("<MouseWheel>",self.scroll_cards)
         self.empty_hint=self.text(self.host,"",13,MUTED,DEEP,justify="center",wraplength=400)
-        self.drop_hint=self.text(self.work,self.l("Arrastra archivos .build o ZIP aquí" if self.dnd else "Importa archivos .build o ZIP desde el botón","Drop .build or ZIP files here" if self.dnd else "Import .build or ZIP files using the button"),9,MUTED,PANEL)
+        self.drop_hint=self.text(self.work,self.l("Arrastra archivos .build o ZIP aquí" if self.dnd else "Importa archivos .build o ZIP desde el botón","Drop .build or ZIP files here" if self.dnd else "Import .build or ZIP files using the button"),9,MUTED,BG)
         self.drop_hint.pack(anchor="w",pady=(6,0))
-        selection_bar=tk.Frame(self.work,bg=PANEL);selection_bar.pack(fill="x",pady=(12,0))
+        selection_bar=tk.Frame(self.work,bg=SIDE,padx=10,pady=9,highlightbackground=BORDER,highlightthickness=1);selection_bar.pack(fill="x",pady=(9,0))
         self.activate_build_btn=self.button(selection_bar,self.l("Activar build","Activate build"),lambda:self.activate(True),True,group=True);self.activate_build_btn.pack(side="left")
         self.activate_selection_btn=self.button(selection_bar,self.l("Activar selección","Activate selection"),lambda:self.activate(False),group=True);self.activate_selection_btn.pack(side="left",padx=7)
         self.file_actions_btn=self.button(selection_bar,self.l("Más acciones","More actions"),self.file_actions,group=True);self.file_actions_btn.pack(side="left")
@@ -425,7 +480,8 @@ class App(tk.Tk):
                  (self.l("Buscar duplicados","Find duplicates"),self.show_duplicates),
                  (self.l("Eliminar archivos","Delete files"),self.remove)]
         dlg=self.modal_window(self.l("Acciones de archivo","File actions"),400)
-        self.text(dlg,self.l("Acciones disponibles","Available actions"),17,TEXT,PANEL,True).pack(anchor="w",padx=22,pady=(20,15))
+        header=tk.Frame(dlg,bg=PANEL,padx=22,pady=18);header.pack(fill="x")
+        self.modal_heading(header,self.l("Acciones de archivo","File actions"),"⋯")
         for label,action in choices:
             self.button(dlg,label,lambda a=action:(dlg.destroy(),a())).pack(fill="x",padx=22,pady=3)
         self.button(dlg,self.l("Cancelar","Cancel"),dlg.destroy).pack(anchor="e",padx=22,pady=18)
@@ -451,7 +507,7 @@ class App(tk.Tk):
         self.sidebar_visible=not self.sidebar_visible
         if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",before=self.main,padx=(0,12))
         else:self.sidebar.pack_forget()
-        self.sidebar_toggle.config(text=self.l("☰ Panel","☰ Sidebar"))
+        self.sidebar_toggle.config(text="☰")
     def set_group_filter(self,index):
         self.favorite_only=bool(index);self.paint_segments(self.build_filter_buttons,index);self.apply_group_filter()
     def set_status_filter(self,index):
@@ -542,7 +598,8 @@ class App(tk.Tk):
         for idx,name in enumerate(self.names):
             status=self.statuses.get(name,"")
             self.listbox.insert("end",f"  {self.status_text(status):<10}  {name}")
-            if status:self.listbox.itemconfig(idx,foreground=GREEN if status=="activa" else GOLD)
+            self.listbox.itemconfig(idx,background=SURFACE if idx%2==0 else DEEP,
+                                    foreground=GREEN if status=="activa" else GOLD if status=="externa" else TEXT)
             if name in self.card_selected:self.listbox.selection_set(idx)
         self.empty_hint.place_forget()
         self.list_frame.pack_forget();self.card_frame.pack_forget()
@@ -565,30 +622,51 @@ class App(tk.Tk):
         return "break"
     def render_cards(self):
         for widget in self.card_inner.winfo_children():widget.destroy()
-        columns=2 if self.canvas.winfo_width()>590 else 1
-        wrap=max(110,min(310,(self.canvas.winfo_width()-36)//columns-100))
+        columns=2 if self.canvas.winfo_width()>610 else 1
+        wrap=max(95,min(330,(self.canvas.winfo_width()-48)//columns-94))
         for col in range(2):self.card_inner.grid_columnconfigure(col,weight=1 if col<columns else 0,uniform="cards" if col<columns else "")
         self.card_buttons={}
         for i,name in enumerate(self.names):
-            status=self.statuses.get(name,"")
-            selected=name in self.card_selected
+            status=self.statuses.get(name,"");selected=name in self.card_selected
+            card=tk.Frame(self.card_inner,bg=SURFACE,highlightthickness=1,highlightbackground=BORDER,padx=12,pady=10)
+            card.grid(row=i//columns,column=i%columns,padx=5,pady=5,sticky="nsew")
+            top=tk.Frame(card,bg=SURFACE);top.pack(fill="x")
             key=self.profile_icon(self.group)
-            attrs={"image":self.images[key],"compound":"left"} if key in self.images else {}
-            b=tk.Button(self.card_inner,text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(status),
-                       command=lambda n=name:self.toggle_card(n),bg=SELECT if selected else TILE,fg=GOLD if selected else GREEN if status=="activa" else GOLD if status=="externa" else TEXT,
-                       activebackground=SELECT,activeforeground=GOLD,anchor="w",justify="left",relief="flat",bd=0,padx=12,pady=12,wraplength=wrap,cursor="hand2",
-                       font=("Segoe UI",10),**attrs)
-            b.grid(row=i//columns,column=i%columns,padx=5,pady=5,sticky="nsew",ipady=2);self.card_buttons[name]=b
-            b.bind("<MouseWheel>",self.scroll_cards)
-            b.bind("<Double-Button-1>",lambda e,n=name:(self.show_details(n),"break")[1])
-            if self.dnd:self.register_drop(b)
+            icon=tk.Label(top,image=self.small_images.get(key,""),bg=SURFACE)
+            icon.pack(side="left",padx=(0,8))
+            title=tk.Button(top,text=Path(name).stem,command=lambda n=name:self.toggle_card(n),
+                            bg=SURFACE,fg=TEXT,activebackground=SELECT,activeforeground=GOLD,anchor="w",justify="left",
+                            relief="flat",bd=0,padx=0,pady=3,wraplength=wrap,font=("Segoe UI",11,"bold"),cursor="hand2",takefocus=1)
+            title.pack(side="left",fill="x",expand=True)
+            selected_label=tk.Label(top,text="",bg=SURFACE,fg=MUTED,width=2,font=("Segoe UI",13,"bold"),cursor="hand2")
+            selected_label.pack(side="right",padx=(5,0))
+            bottom=tk.Frame(card,bg=SURFACE);bottom.pack(fill="x",pady=(7,0))
+            label=self.text(bottom,"● "+self.status_text(status),9,GREEN if status=="activa" else GOLD if status=="externa" else MUTED,SURFACE,anchor="w")
+            label.pack(side="left")
+            details=tk.Button(bottom,text=self.l("Ficha  ›","Details  ›"),command=lambda n=name:self.show_details(n),bg=SURFACE,fg=GOLD,activebackground=SELECT,activeforeground=GOLD,relief="flat",bd=0,padx=7,pady=3,cursor="hand2",font=("Segoe UI",9,"bold"))
+            details.pack(side="right")
+            self.card_buttons[name]=(card,top,icon,title,selected_label,bottom,label,details)
+            for widget in (card,top,icon,selected_label,bottom,label):
+                widget.bind("<Button-1>",lambda e,n=name:self.toggle_card(n))
+                widget.bind("<Double-Button-1>",lambda e,n=name:(self.show_details(n),"break")[1])
+            title.bind("<Double-Button-1>",lambda e,n=name:(self.show_details(n),"break")[1])
+            for widget in (card,top,icon,title,selected_label,bottom,label,details):
+                widget.bind("<MouseWheel>",self.scroll_cards)
+                if self.dnd:self.register_drop(widget)
+            self.paint_card(name,selected)
+    def paint_card(self,name,selected):
+        widgets=self.card_buttons.get(name)
+        if not widgets:return
+        card,top,icon,title,selected_label,bottom,label,details=widgets
+        color=SELECT if selected else SURFACE
+        card.config(bg=color,highlightbackground=GOLD if selected else BORDER)
+        for widget in (top,icon,title,selected_label,bottom,label,details):widget.config(bg=color)
+        title.config(fg=GOLD if selected else TEXT)
+        selected_label.config(text="✓" if selected else "○",fg=GOLD if selected else MUTED)
     def toggle_card(self,name):
         if name in self.card_selected:self.card_selected.remove(name)
         else:self.card_selected.add(name)
-        b=self.card_buttons.get(name)
-        if b:
-            selected=name in self.card_selected
-            b.config(text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(self.statuses.get(name,"")),bg=SELECT if selected else TILE,fg=GOLD if selected else GREEN if self.statuses.get(name)=="activa" else GOLD if self.statuses.get(name)=="externa" else TEXT)
+        self.paint_card(name,name in self.card_selected)
         self.update_selection()
     def selected(self):
         if self.view=="cards":return [n for n in self.names if n in self.card_selected]
@@ -638,7 +716,7 @@ class App(tk.Tk):
         width=min(790,self.winfo_screenwidth()-60)
         dlg=self.modal_window(self.l("Detalles de la build","Build details"),width)
         dlg.resizable(True,True)
-        top=tk.Frame(dlg,bg=PANEL,padx=22,pady=14);top.pack(fill="x")
+        top=tk.Frame(dlg,bg=PANEL,padx=22,pady=18);top.pack(fill="x")
         cover_value=[profile["cover"]]
         cover_preview=tk.Label(top,bg=PANEL)
         cover_preview.pack(side="left",padx=(0,12))
@@ -654,7 +732,7 @@ class App(tk.Tk):
             self.text(top_name,self.l("Última activación: ","Last activation: ")+datetime.fromtimestamp(last).strftime("%d/%m/%Y · %H:%M"),9,GOLD,PANEL,anchor="w").pack(fill="x",pady=(2,0))
         body=tk.Frame(dlg,bg=PANEL,padx=22);body.pack(fill="both",expand=True)
         self.style.configure("Details.TNotebook",background=PANEL,borderwidth=0)
-        self.style.configure("Details.TNotebook.Tab",background=TILE,foreground=MUTED,padding=(13,9))
+        self.style.configure("Details.TNotebook.Tab",background=TILE,foreground=MUTED,padding=(17,11))
         self.style.map("Details.TNotebook.Tab",background=[("selected",SELECT)],foreground=[("selected",GOLD)])
         notebook=ttk.Notebook(body,style="Details.TNotebook");notebook.pack(fill="both",expand=True)
         overview=tk.Frame(notebook,bg=SIDE,padx=14,pady=12)
@@ -801,7 +879,7 @@ class App(tk.Tk):
             except (OSError,ValueError) as exc:
                 self.info(self.l("No se pudo guardar","Unable to save"),str(exc),dlg);return
             dlg.destroy();self.safely(self.apply_group_filter)
-        footer=tk.Frame(dlg,bg=PANEL,padx=22,pady=12);footer.pack(fill="x",side="bottom")
+        footer=tk.Frame(dlg,bg=PANEL,padx=22,pady=12);footer.pack(fill="x",side="bottom",before=body)
         self.button(footer,self.l("Guardar cambios","Save changes"),save,True).pack(side="right")
         self.button(footer,self.l("Cerrar","Close"),dlg.destroy).pack(side="right",padx=8)
         display()
@@ -827,9 +905,10 @@ class App(tk.Tk):
         if not names:return self.info(self.l("Mover","Move"),self.l("Selecciona al menos un archivo.","Select at least one file."))
         targets=[g for g in self.manager.groups() if g!=self.group]
         if not targets:return self.info(self.l("Mover","Move"),self.l("Crea otra build primero.","Create another build first."))
-        dialog=tk.Toplevel(self);dialog.title(self.l("Mover archivos","Move files"));dialog.configure(bg=PANEL);dialog.geometry("420x390");dialog.transient(self);dialog.grab_set();self.dark_title(dialog)
-        self.text(dialog,self.l("Selecciona el destino","Select destination"),12,TEXT,PANEL,True).pack(anchor="w",padx=15,pady=12)
-        items=tk.Listbox(dialog,bg=DEEP,fg=TEXT,selectbackground=SELECT,exportselection=False);items.pack(fill="both",expand=True,padx=15)
+        dialog=self.modal_window(self.l("Mover archivos","Move files"),460)
+        dialog.resizable(True,True)
+        self.text(dialog,self.l("Selecciona el destino","Select destination"),17,TEXT,PANEL,True).pack(anchor="w",padx=20,pady=(18,10))
+        items=tk.Listbox(dialog,bg=DEEP,fg=TEXT,selectbackground=SELECT,selectforeground=GOLD,exportselection=False,relief="flat",bd=0,highlightthickness=1,highlightbackground=BORDER,height=9);items.pack(fill="both",expand=True,padx=15)
         for group in targets:items.insert("end",group)
         def move():
             if not items.curselection():return
@@ -840,7 +919,10 @@ class App(tk.Tk):
                 except (ValueError,OSError) as exc:errors.append(f"{name}: {exc}")
             dialog.destroy();self.refresh()
             self.info(self.l("Mover","Move"),self.l(f"{len(moved)} archivos movidos.",f"{len(moved)} files moved.")+("\n"+"\n".join(errors) if errors else ""))
-        self.button(dialog,self.l("Mover","Move"),lambda:self.safely(move),True).pack(pady=12)
+        move_footer=tk.Frame(dialog,bg=PANEL,padx=16,pady=12);move_footer.pack(fill="x")
+        self.button(move_footer,self.l("Mover","Move"),lambda:self.safely(move),True).pack(side="right")
+        self.button(move_footer,self.l("Cancelar","Cancel"),dialog.destroy).pack(side="right",padx=8)
+        self.wait_modal(dialog,self)
     def show_duplicates(self):
         names=self.selected()
         if len(names)!=1:return self.info(self.l("Duplicados","Duplicates"),self.l("Selecciona un solo archivo.","Select exactly one file."))
@@ -862,7 +944,8 @@ class App(tk.Tk):
         def action():
             paths=self.manager.existing_builds()
             if not paths:return self.info(self.l("Importar existentes","Import existing"),self.l("No hay archivos externos en BuildPlanner.","No external files in BuildPlanner."))
-            dialog=tk.Toplevel(self);dialog.title(self.l("Importar existentes","Import existing"));dialog.configure(bg=PANEL);dialog.geometry("650x470");dialog.transient(self);dialog.grab_set();self.dark_title(dialog)
+            dialog=self.modal_window(self.l("Importar existentes","Import existing"),650)
+            dialog.resizable(True,True)
             self.text(dialog,self.l("Archivos externos detectados","External files detected"),17,GOLD,PANEL,True).pack(anchor="w",padx=18,pady=(15,5))
             self.text(dialog,self.l("Destino: ","Destination: ")+self.group,10,MUTED,PANEL).pack(anchor="w",padx=18,pady=(0,10))
             frame=tk.Frame(dialog,bg=PANEL);frame.pack(fill="both",expand=True,padx=18)
@@ -882,7 +965,10 @@ class App(tk.Tk):
                     dialog.destroy()
                     self.info(self.l("Importación","Import"),self.l(f"{len(imported)} nuevos, {len(self.manager.last_duplicates)} duplicados omitidos, {len(archived)} respaldados.",f"{len(imported)} new, {len(self.manager.last_duplicates)} duplicates skipped, {len(archived)} backed up.")+(f"\n{folder}" if folder else ""))
                 self.safely(run)
-            self.button(dialog,self.l("Importar selección","Import selection"),do_import,True).pack(pady=14)
+            import_footer=tk.Frame(dialog,bg=PANEL,padx=18,pady=12);import_footer.pack(fill="x")
+            self.button(import_footer,self.l("Importar selección","Import selection"),do_import,True).pack(side="right")
+            self.button(import_footer,self.l("Cancelar","Cancel"),dialog.destroy).pack(side="right",padx=8)
+            self.wait_modal(dialog,self)
         self.safely(action)
     def ensure_game(self):
         if not self.manager.game.is_dir():
@@ -940,8 +1026,19 @@ class App(tk.Tk):
 
     def settings(self):
         dlg=self.modal_window(self.l("Configuración","Settings"),min(580,self.winfo_screenwidth()-40))
-        content=tk.Frame(dlg,bg=PANEL,padx=22,pady=20);content.pack(fill="both",expand=True)
-        self.text(content,self.l("Configuración","Settings"),20,TEXT,PANEL,True).pack(anchor="w")
+        final_row=tk.Frame(dlg,bg=PANEL,padx=20,pady=12);final_row.pack(side="bottom",fill="x")
+        tk.Frame(dlg,bg=BORDER,height=1).pack(side="bottom",fill="x")
+        settings_host=tk.Frame(dlg,bg=PANEL);settings_host.pack(fill="both",expand=True)
+        settings_canvas=tk.Canvas(settings_host,bg=PANEL,highlightthickness=0,height=min(465,self.winfo_screenheight()-180),width=540)
+        settings_scroll=ttk.Scrollbar(settings_host,orient="vertical",style="Slim.Vertical.TScrollbar",command=settings_canvas.yview)
+        settings_canvas.pack(side="left",fill="both",expand=True)
+        settings_canvas.config(yscrollcommand=lambda a,b:self.autoscroll(settings_scroll,a,b,settings_canvas))
+        content=tk.Frame(settings_canvas,bg=PANEL,padx=22,pady=20)
+        settings_window=settings_canvas.create_window((0,0),window=content,anchor="nw")
+        content.bind("<Configure>",lambda e:settings_canvas.configure(scrollregion=settings_canvas.bbox("all")))
+        settings_canvas.bind("<Configure>",lambda e:settings_canvas.itemconfigure(settings_window,width=e.width))
+        settings_canvas.bind("<MouseWheel>",lambda e:settings_canvas.yview_scroll(-int(e.delta/120),"units"))
+        self.modal_heading(content,self.l("Configuración","Settings"),"⚙")
         self.text(content,"BuildPlanner",11,GOLD,PANEL,True).pack(anchor="w",pady=(16,4))
         path_label=self.text(content,str(self.manager.game),10,MUTED,PANEL,wraplength=485,justify="left",anchor="w")
         path_label.pack(fill="x")
@@ -982,16 +1079,19 @@ class App(tk.Tk):
             except (OSError,ValueError) as exc:self.info(self.l("Limpieza","Cleanup"),str(exc),dlg)
         self.button(content,self.l("Limpiar archivos innecesarios","Clean unnecessary files"),clean,True).pack(anchor="w",pady=(8,0))
         self.button(content,self.l("Abrir datos de la app","Open app data"),lambda:self.open_path(self.manager.base)).pack(anchor="w",pady=(6,0))
-        final_row=tk.Frame(content,bg=PANEL);final_row.pack(fill="x",pady=(12,0))
         uninstall_btn=self.button(final_row,self.l("Desinstalar y borrar datos","Uninstall and erase data"),lambda:self.uninstall(dlg))
         uninstall_btn.config(bg="#542D32",fg="#FFD1D1",activebackground="#743E44",activeforeground="#FFFFFF")
         uninstall_btn.pack(side="left")
         self.button(final_row,self.l("Cerrar","Close"),dlg.destroy).pack(side="right")
+        def bind_scroll(widget):
+            if widget is not settings_canvas:widget.bind("<MouseWheel>",lambda e:settings_canvas.yview_scroll(-int(e.delta/120),"units"),add="+")
+            for child in widget.winfo_children():bind_scroll(child)
+        bind_scroll(content)
         self.wait_modal(dlg,self)
 
     def uninstall(self,parent):
         title=self.l("Desinstalar Build Manager","Uninstall Build Manager")
-        if self.cleanup_running or self.update_state=="checking":
+        if self.cleanup_running or self.update_state in ("checking","launching"):
             self.info(title,self.l("Espera a que termine la comprobación o limpieza en curso.","Wait for the current check or cleanup to finish."),parent);return
         worker=self.install_dir/"manager.py"
         py=shutil.which("py");python=shutil.which("python")

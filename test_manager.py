@@ -4,7 +4,8 @@ import subprocess
 from pathlib import Path
 from manager import (Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES,
                      UPDATE_FILES, UPDATE_REF, UPDATE_REPO, check_update, install_update_files, installed_revision,
-                     clean_generated_files, encode_cover, validate_cover, skill_icon_key, progress_fraction, uninstall_app)
+                     clean_generated_files, encode_cover, validate_cover, skill_icon_key, progress_fraction, uninstall_app,
+                     update_command, perform_update, UPDATE_STEPS)
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -590,5 +591,52 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse((self.target/"README.md").exists())
         self.assertEqual(installed_revision(self.target),self.old)
         self.assertEqual((self.target/"PoE2BuildManager.exe").read_bytes(),b"old")
+
+class VisualUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.target=Path(self.temp.name)
+        (self.target/"manager.py").write_text("# source")
+        self.rev="a"*40
+    def tearDown(self):self.temp.cleanup()
+
+    def test_visual_command_captures_output_without_console(self):
+        logs=[]
+        with patch("subprocess.run",return_value=subprocess.CompletedProcess([],0,"compiler output","")) as run:
+            self.assertEqual(update_command(["cmd.exe","/c","Crear_EXE.cmd"],10,log=logs.append),"compiler output")
+        kwargs=run.call_args.kwargs
+        self.assertEqual(kwargs["stdout"],subprocess.PIPE)
+        self.assertEqual(kwargs["stderr"],subprocess.STDOUT)
+        self.assertEqual(kwargs["creationflags"],getattr(subprocess,"CREATE_NO_WINDOW",0))
+        self.assertEqual(logs,["compiler output"])
+
+    def test_visual_command_failure_keeps_diagnostics(self):
+        logs=[]
+        with patch("subprocess.run",return_value=subprocess.CompletedProcess([],1,"build failed","")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                update_command(["cmd.exe"],10,log=logs.append)
+        self.assertEqual(logs,["build failed"])
+
+    def test_progress_events_follow_real_stages_before_commit(self):
+        stages=[];logs=[]
+        with patch("manager.wait_for_parent"),patch("manager.shutil.which",return_value="git"),patch("manager.update_command") as command,patch("subprocess.run",return_value=subprocess.CompletedProcess([],0,self.rev+"\n","")),patch("manager.install_update_files") as install:
+            perform_update(self.target,self.rev,123,stages.append,logs.append)
+        self.assertEqual(stages,list(range(len(UPDATE_STEPS)+1)))
+        self.assertEqual(command.call_count,3)
+        self.assertEqual(command.call_args_list[0].args[0][1],"clone")
+        self.assertIn("unittest",command.call_args_list[1].args[0])
+        self.assertEqual(command.call_args_list[2].args[0][0],"cmd.exe")
+        self.assertEqual(install.call_args.args[2],self.rev)
+
+    def test_visual_update_rejects_changed_branch_before_tests_or_install(self):
+        stages=[]
+        with patch("manager.wait_for_parent"),patch("manager.shutil.which",return_value="git"),patch("manager.update_command") as command,patch("subprocess.run",return_value=subprocess.CompletedProcess([],0,"b"*40+"\n","")),patch("manager.install_update_files") as install:
+            with self.assertRaises(ValueError):perform_update(self.target,self.rev,123,stages.append,lambda _:None)
+        self.assertEqual(stages,[0,1]);self.assertEqual(command.call_count,1);install.assert_not_called()
+
+    def test_failed_build_never_advances_to_install(self):
+        stages=[]
+        with patch("manager.wait_for_parent"),patch("manager.shutil.which",return_value="git"),patch("manager.update_command",side_effect=[None,None,subprocess.CalledProcessError(1,"build")]),patch("subprocess.run",return_value=subprocess.CompletedProcess([],0,self.rev+"\n","")),patch("manager.install_update_files") as install:
+            with self.assertRaises(subprocess.CalledProcessError):perform_update(self.target,self.rev,123,stages.append,lambda _:None)
+        self.assertEqual(stages,[0,1,2,3]);install.assert_not_called()
 
 if __name__=="__main__":unittest.main()

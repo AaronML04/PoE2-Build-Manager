@@ -1,4 +1,15 @@
-# PoE II Build Manager · 1.4.1
+# PoE II Build Manager · 1.4.2
+
+## Novedades 1.4.2 — Interfaz y actualizador visual
+
+- Diseño oscuro renovado: cabecera compacta, biblioteca lateral enmarcada, ficha principal con franja de acento y progreso visible, tarjetas con estados diferenciados, selección y acceso directo a la ficha.
+- Diálogos propios rediseñados, con encabezado, zonas de contenido, botones consistentes y confirmaciones destructivas diferenciadas. Configuración desplazable y acciones de cierre/desinstalación siempre visibles. Los selectores nativos de archivo y carpeta siguen siendo de Windows.
+- El botón Actualizar app inicia una **ventana de actualización independiente**, sin consola CMD visible. Muestra las cinco fases reales de preparación, descarga, pruebas, compilación e instalación. El indicador se mueve durante cada fase; no inventa un porcentaje de descarga o compilación.
+- Los comandos se ejecutan sin consola y sus mensajes quedan en **Ver detalles**. Si hay un error, se muestra el diagnóstico y se conserva la biblioteca; se mantiene la instalación por etapas y restauración previa ante fallos de reemplazo. La ventana se cierra y abre el gestor tras una actualización exitosa.
+- La primera actualización desde 1.4.1 (o anterior) todavía utiliza el actualizador anterior con consola. A partir de 1.4.2 las actualizaciones iniciadas dentro de la app son visuales. Actualizar.cmd continúa disponible como respaldo manual y mantiene su consola.
+- Si Python o Git necesitan autenticación o instalación, pueden aparecer sus propios diálogos del sistema. Se conserva la configuración y las builds, incluida la desinstalación de 1.4.1.
+
+
 
 ## Novedad 1.4.1 — Desinstalación completa
 
@@ -118,4 +129,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.4.1 de desarrollo: lógica verificada mediante 54 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.4.2 de desarrollo: lógica verificada mediante 59 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
