@@ -1,8 +1,14 @@
-# PoE II Build Manager · 1.2
+# PoE II Build Manager · 1.2.1
 
 Gestor de escritorio independiente para organizar y activar archivos `.build` de Path of Exile 2.
 
-## Novedades visuales 1.2
+## Novedades visuales 1.2.1
+
+- Estado inicial centrado y sin controles deshabilitados innecesarios. Los filtros y las acciones se muestran cuando hay contenido.
+- Diálogos personalizados oscuros para crear, renombrar, confirmar y notificar, con vista previa del icono al introducir el nombre. Los selectores de archivo y carpeta siguen siendo de Windows.
+- Acciones de archivos agrupadas, contador de selección y barras de desplazamiento discretas que se ocultan cuando no hacen falta.
+- Tamaño inicial ajustado a la pantalla; la barra inferior se reserva antes de mostrar la zona de trabajo.
+
 
 - Diseño negro y dorado, iconos originales integrados que se eligen según el nombre de la build, biblioteca lateral plegable.
 - Vista de tarjetas y lista, con selección de varios archivos. En tarjetas, pulsa cada una para marcarla; en lista, usa Ctrl o Mayús.

@@ -1,4 +1,4 @@
-# PoE II Build Manager · 1.2
+# PoE II Build Manager · 1.2.1
 
 Gestor de escritorio independiente para las guías locales de Path of Exile 2. No modifica el juego ni necesita acceso a tu cuenta.
 
@@ -20,7 +20,13 @@ Ejecuta `Crear_EXE.cmd` en Windows. Requiere Python e Internet la primera vez pa
 
 `Restablecer.cmd` vacía la biblioteca tras confirmar y guarda un respaldo recuperable en `%LOCALAPPDATA%\PoE2BuildManager\Restablecimientos`. También permite respaldar y retirar todos los .build externos de la carpeta BuildPlanner configurada. No modifica otro tipo de archivos ni la instalación de PoE 2. Cierra el gestor y el juego antes.
 
-## Novedades visuales 1.2
+## Novedades visuales 1.2.1
+
+- Estado inicial centrado y sin controles deshabilitados innecesarios. Los filtros y las acciones se muestran cuando hay contenido.
+- Diálogos personalizados oscuros para crear, renombrar, confirmar y notificar, con vista previa del icono al introducir el nombre. Los selectores de archivo y carpeta siguen siendo de Windows.
+- Acciones de archivos agrupadas, contador de selección y barras de desplazamiento discretas que se ocultan cuando no hacen falta.
+- Tamaño inicial ajustado a la pantalla; la barra inferior se reserva antes de mostrar la zona de trabajo.
+
 
 - Diseño negro y dorado, iconos originales integrados que se eligen según el nombre de la build, biblioteca lateral plegable.
 - Vista de tarjetas y lista, con selección de varios archivos. En tarjetas, pulsa cada una para marcarla; en lista, usa Ctrl o Mayús.
@@ -65,4 +71,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.2 de desarrollo: lógica verificada mediante 31 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.2.1 de desarrollo: lógica verificada mediante 31 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.

@@ -2,7 +2,7 @@
 import os, subprocess
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, simpledialog
+from tkinter import ttk, filedialog
 from manager import Manager, filter_files, search_key
 
 BG="#101216"; PANEL="#191D24"; SIDE="#14171D"; TILE="#222831"; GOLD="#E5BE76"; TEXT="#F4F0E9"; MUTED="#A1A7B1"; BORDER="#303844"; GREEN="#80C59B"; DEEP="#111419"
@@ -27,7 +27,7 @@ def icon_key(name):
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PoE II · Build Manager 1.2")
+        self.title("PoE II · Build Manager 1.2.1")
         if os.name=="nt":
             try:
                 import ctypes
@@ -37,7 +37,8 @@ class App(tk.Tk):
         if icon.exists():
             try:self.iconbitmap(default=str(icon))
             except tk.TclError:pass
-        self.geometry("1180x740");self.minsize(1000,620)
+        w=min(1120,self.winfo_screenwidth()-32);h=min(680,self.winfo_screenheight()-100)
+        self.geometry(f"{w}x{h}");self.minsize(min(900,w),min(560,h))
         self.configure(bg=BG);self.option_add("*Font",("Segoe UI",10))
         self.manager=Manager()
         self.lang=self.manager.preference("language","es")
@@ -59,13 +60,18 @@ class App(tk.Tk):
                 self.small_images[key]=img.subsample(2,2)
             except tk.TclError:pass
         self.style=ttk.Style(self);self.style.theme_use("clam")
-        self.style.configure("TScrollbar",background=TILE,troughcolor=DEEP,bordercolor=PANEL,arrowcolor=MUTED)
+        self.style.configure("Slim.Vertical.TScrollbar",background="#353B46",troughcolor=DEEP,bordercolor=DEEP,lightcolor="#353B46",darkcolor="#353B46",arrowcolor=MUTED,arrowsize=9,borderwidth=0)
+        self.style.map("Slim.Vertical.TScrollbar",background=[("active","#525966"),("pressed","#626A77")])
+        self.style.layout("Clean.Treeview",[("Treeview.treearea",{"sticky":"nswe"})])
+        self.style.configure("Clean.Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
+        self.style.map("Clean.Treeview",background=[("selected","#3C3223")],foreground=[("selected",GOLD)])
         self.style.configure("Treeview",background=SIDE,fieldbackground=SIDE,foreground=TEXT,rowheight=38,borderwidth=0,font=("Segoe UI",10))
         self.style.map("Treeview",background=[("selected","#3C3223")],foreground=[("selected",GOLD)])
         self.style.configure("TCombobox",fieldbackground=TILE,background=TILE,foreground=TEXT,arrowcolor=GOLD,bordercolor=BORDER,padding=6)
         self.style.map("TCombobox",fieldbackground=[("readonly",TILE)],foreground=[("readonly",TEXT)])
         groups=self.manager.groups();self.group=groups[0] if groups else None
         self.render()
+        self.after_idle(lambda:self.dark_title(self))
 
     def l(self,es,en):
         return en if self.lang=="en" else es
@@ -84,107 +90,233 @@ class App(tk.Tk):
         c=ttk.Combobox(parent,values=values,state="readonly",width=14)
         c.current(current);c.bind("<<ComboboxSelected>>",lambda e:callback(c.current()))
         return c
+    def dark_title(self,window):
+        if os.name!="nt":return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            window.update_idletasks()
+            get_parent=ctypes.windll.user32.GetParent
+            get_parent.restype=wintypes.HWND
+            get_parent.argtypes=[wintypes.HWND]
+            hwnd=get_parent(window.winfo_id()) or window.winfo_id()
+            value=ctypes.c_int(1)
+            for attr in (20,19):
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(wintypes.HWND(hwnd),attr,ctypes.byref(value),ctypes.sizeof(value))==0:break
+        except Exception:pass
+    def modal_window(self,title,width=450,parent=None):
+        parent=parent or self
+        dlg=tk.Toplevel(parent);dlg.withdraw();dlg.title(title);dlg.configure(bg=PANEL)
+        dlg.transient(parent);dlg.resizable(False,False)
+        dlg._dialog_width=width
+        dlg.bind("<Escape>",lambda e:dlg.destroy())
+        return dlg
+    def center_modal(self,dlg,parent):
+        dlg.update_idletasks()
+        width=dlg._dialog_width;height=dlg.winfo_reqheight()
+        x=parent.winfo_rootx()+(parent.winfo_width()-width)//2
+        y=parent.winfo_rooty()+(parent.winfo_height()-height)//2
+        x=max(0,min(x,dlg.winfo_screenwidth()-width));y=max(0,min(y,dlg.winfo_screenheight()-height-40))
+        dlg.geometry(f"{width}x{height}+{x}+{y}");dlg.deiconify();self.dark_title(dlg)
+    def wait_modal(self,dlg,parent):
+        previous=self.grab_current()
+        self.center_modal(dlg,parent);dlg.grab_set();dlg.lift()
+        focus=getattr(dlg,"_initial_focus",None)
+        if focus is not None:focus.focus_set()
+        dlg.wait_window()
+        if previous is not None and previous.winfo_exists():previous.grab_set()
+    def ask_name(self,title,prompt,initialvalue="",parent=None):
+        parent=parent or self;dlg=self.modal_window(title,470,parent)
+        result=[None];body=tk.Frame(dlg,bg=PANEL,padx=24,pady=22);body.pack(fill="both",expand=True)
+        hero=tk.Frame(body,bg=PANEL);hero.pack(fill="x",pady=(0,18))
+        preview=tk.Label(hero,bg=PANEL);preview.pack(side="left",padx=(0,12))
+        self.text(hero,title,19,TEXT,PANEL,True,wraplength=310,justify="left").pack(side="left")
+        question,_,example=prompt.partition("\n")
+        self.text(body,question,10,MUTED,PANEL).pack(anchor="w",pady=(0,7))
+        var=tk.StringVar(value=initialvalue)
+        entry=self.entry(body,var);entry.pack(fill="x",ipady=9)
+        self.text(body,example or self.l("Elige un nombre que puedas reconocer fácilmente.","Choose a name you can easily recognize."),9,"#7F8793",PANEL,wraplength=410,justify="left").pack(anchor="w",pady=(7,17))
+        row=tk.Frame(body,bg=PANEL);row.pack(fill="x")
+        def submit(event=None):
+            value=var.get().strip()
+            if value:result[0]=value;dlg.destroy()
+        ok=self.button(row,self.l("Guardar","Save") if initialvalue else self.l("Crear build","Create build"),submit,True);ok.pack(side="right")
+        self.button(row,self.l("Cancelar","Cancel"),dlg.destroy).pack(side="right",padx=8)
+        def preview_name(*args):
+            key=icon_key(var.get())
+            preview.config(image=self.images.get(key,""))
+            ok.config(state="normal" if var.get().strip() else "disabled",bg=GOLD if var.get().strip() else TILE)
+        var.trace_add("write",preview_name);preview_name();dlg.bind("<Return>",submit)
+        dlg._initial_focus=entry
+        if initialvalue:entry.selection_range(0,"end")
+        self.wait_modal(dlg,parent)
+        return result[0]
+    def notice(self,title,body,parent=None,confirm=False):
+        parent=parent or self;dlg=self.modal_window(title,480,parent);result=[False]
+        pane=tk.Frame(dlg,bg=PANEL,padx=23,pady=22);pane.pack(fill="both",expand=True)
+        self.text(pane,title,18,TEXT,PANEL,True,wraplength=430,justify="left").pack(anchor="w",pady=(0,12))
+        if len(body)>420 or body.count("\n")>6:
+            content=tk.Text(pane,bg=DEEP,fg=TEXT,relief="flat",bd=0,wrap="word",height=9,width=47,padx=9,pady=8,highlightthickness=0)
+            content.insert("1.0",body);content.config(state="disabled");content.pack(fill="x")
+        else:self.text(pane,body,11,MUTED,PANEL,wraplength=426,justify="left",anchor="w").pack(fill="x")
+        row=tk.Frame(pane,bg=PANEL);row.pack(fill="x",pady=(20,0))
+        def yes(event=None):result[0]=True;dlg.destroy()
+        ok=self.button(row,self.l("Confirmar","Confirm") if confirm else self.l("Aceptar","OK"),yes,True);ok.pack(side="right")
+        if confirm:self.button(row,self.l("Cancelar","Cancel"),dlg.destroy).pack(side="right",padx=8)
+        dlg.bind("<Return>",yes);dlg._initial_focus=ok
+        self.wait_modal(dlg,parent);return result[0]
     def info(self,title,body,parent=None):
-        messagebox.showinfo(title,body,parent=parent or self)
+        self.notice(title,body,parent)
+    def confirm(self,title,body,parent=None):
+        return self.notice(title,body,parent,True)
     def safely(self,fn):
         try:return fn()
-        except Exception as exc:messagebox.showerror("Build Manager",str(exc),parent=self)
+        except Exception as exc:self.info("Build Manager",str(exc))
 
     def render(self):
         for widget in self.winfo_children():widget.destroy()
         self.group_controls=[]
         self.group_query=tk.StringVar();self.file_query=tk.StringVar()
         self.favorite_only=False;self.status_filter="all";self.card_selected=set();self.card_anchor=None
-        header=tk.Frame(self,bg=BG,padx=22,pady=14);header.pack(fill="x")
+        header=tk.Frame(self,bg=BG,padx=22,pady=12);header.pack(fill="x")
         brand=tk.Frame(header,bg=BG);brand.pack(side="left")
-        if "rune" in self.images:tk.Label(brand,image=self.images["rune"],bg=BG).pack(side="left",padx=(0,12))
-        title=tk.Frame(brand,bg=BG);title.pack(side="left")
-        self.text(title,"POE II  ·  V1.2",9,GOLD,BG,True).pack(anchor="w")
-        self.text(title,"Build Manager",23,TEXT,BG,True).pack(anchor="w")
-        self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(7,0))
-        self.button(header,self.l("Respaldo","Backup"),self.backup).pack(side="right",padx=(7,0))
-        self.combo(header,("Español","English"),0 if self.lang=="es" else 1,self.change_language).pack(side="right",padx=(7,0))
-        self.sidebar_toggle=self.button(header,self.l("Ocultar panel","Hide sidebar") if self.sidebar_visible else self.l("Mostrar panel","Show sidebar"),self.toggle_sidebar)
-        self.sidebar_toggle.pack(side="right",padx=(7,0))
-
-        body=tk.Frame(self,bg=BG,padx=22);body.pack(fill="both",expand=True)
-        self.sidebar=tk.Frame(body,bg=SIDE,width=265,padx=14,pady=14);self.sidebar.pack_propagate(False)
-        if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",padx=(0,12))
+        if "rune" in self.small_images:tk.Label(brand,image=self.small_images["rune"],bg=BG).pack(side="left",padx=(0,10))
+        self.text(brand,"Build Manager",21,TEXT,BG,True).pack(side="left")
+        self.text(brand,"1.2.1",9,GOLD,BG).pack(side="left",padx=10)
+        self.button(header,self.l("Configuración","Settings"),self.settings).pack(side="right",padx=(6,0))
+        self.button(header,self.l("Copia de seguridad","Backup"),self.backup).pack(side="right",padx=(6,0))
+        self.button(header,"ES / EN",lambda:self.change_language(1 if self.lang=="es" else 0)).pack(side="right",padx=(6,0))
+        self.sidebar_toggle=self.button(header,self.l("☰ Panel","☰ Sidebar"),self.toggle_sidebar)
+        self.sidebar_toggle.pack(side="right",padx=(6,0))
+        tk.Frame(self,bg=BORDER,height=1).pack(fill="x",padx=22)
+        foot=tk.Frame(self,bg=BG,padx=22,pady=9);foot.pack(side="bottom",fill="x")
+        self.status=self.text(foot,"",10,MUTED,BG);self.status.pack(side="left")
+        self.button(foot,self.l("Abrir BuildPlanner","Open BuildPlanner"),self.open_game).pack(side="right")
+        self.button(foot,self.l("Actualizar vista","Refresh view"),lambda:self.safely(self.refresh)).pack(side="right",padx=6)
+        body=tk.Frame(self,bg=BG,padx=22,pady=14);body.pack(fill="both",expand=True)
+        self.sidebar=tk.Frame(body,bg=SIDE,width=238,padx=14,pady=15);self.sidebar.pack_propagate(False)
+        if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",padx=(0,14))
         top=tk.Frame(self.sidebar,bg=SIDE);top.pack(fill="x")
-        self.text(top,self.l("MIS BUILDS","MY BUILDS"),10,MUTED,SIDE,True).pack(side="left")
+        self.text(top,self.l("Mis builds","My builds"),15,TEXT,SIDE,True).pack(side="left")
         self.group_count=self.text(top,"0",10,GOLD,SIDE);self.group_count.pack(side="right")
-        self.text(self.sidebar,self.l("Buscar builds","Search builds"),9,MUTED,SIDE).pack(anchor="w",pady=(14,4))
-        self.entry(self.sidebar,self.group_query).pack(fill="x",ipady=6)
-        modes=tk.Frame(self.sidebar,bg=SIDE);modes.pack(fill="x",pady=8)
-        self.build_filter=self.combo(modes,(self.l("Todas","All"),self.l("Favoritas ★","Favorites ★")),0,self.set_group_filter);self.build_filter.pack(fill="x")
-        tree_frame=tk.Frame(self.sidebar,bg=SIDE);tree_frame.pack(fill="both",expand=True)
-        scroll=ttk.Scrollbar(tree_frame,orient="vertical");scroll.pack(side="right",fill="y")
-        self.tree=ttk.Treeview(tree_frame,show="tree",selectmode="browse",yscrollcommand=scroll.set);self.tree.pack(side="left",fill="both",expand=True);scroll.config(command=self.tree.yview)
-        self.tree.column("#0",width=220,minwidth=100,stretch=True)
+        self.button(self.sidebar,self.l("+ Crear build","+ Create build"),self.add_group,True).pack(fill="x",pady=(14,12))
+        self.side_filters=tk.Frame(self.sidebar,bg=SIDE)
+        self.side_filters.pack(fill="x")
+        self.text(self.side_filters,self.l("Buscar builds","Search builds"),9,MUTED,SIDE).pack(anchor="w",pady=(0,4))
+        self.entry(self.side_filters,self.group_query).pack(fill="x",ipady=6)
+        modes=tk.Frame(self.side_filters,bg=SIDE);modes.pack(fill="x",pady=(9,10))
+        self.build_filter_buttons=[]
+        for i,name in enumerate((self.l("Todas","All"),self.l("★ Favoritas","★ Favorites"))):
+            b=self.button(modes,name,lambda i=i:self.set_group_filter(i));b.pack(side="left",fill="x",expand=True,padx=(0,4 if i==0 else 0));self.build_filter_buttons.append(b)
+        self.tree_frame=tk.Frame(self.sidebar,bg=SIDE);self.tree_frame.pack(fill="both",expand=True)
+        scroll=ttk.Scrollbar(self.tree_frame,orient="vertical",style="Slim.Vertical.TScrollbar")
+        self.tree=ttk.Treeview(self.tree_frame,show="tree",selectmode="browse",style="Clean.Treeview");self.tree.pack(side="left",fill="both",expand=True)
+        self.tree.config(yscrollcommand=lambda a,b:self.autoscroll(scroll,a,b,self.tree))
+        scroll.config(command=self.tree.yview)
+        self.tree.column("#0",width=190,minwidth=95,stretch=True)
         self.tree.bind("<<TreeviewSelect>>",self.on_tree_select)
-        self.tree_example=self.text(tree_frame,"",10,"#777D88",SIDE,justify="left",anchor="w")
-        self.button(self.sidebar,self.l("+ Crear build","+ Create build"),self.add_group,True).pack(fill="x",pady=(12,5))
-        controls=tk.Frame(self.sidebar,bg=SIDE);controls.pack(fill="x")
-        self.button(controls,self.l("Renombrar","Rename"),self.rename_group,group=True).pack(side="left",fill="x",expand=True,padx=(0,4))
-        self.button(controls,self.l("Eliminar","Delete"),self.remove_group,group=True).pack(side="left",fill="x",expand=True)
+        self.tree_example=self.text(self.tree_frame,"",10,MUTED,SIDE,justify="left",anchor="w",wraplength=180)
+        self.side_manage=tk.Frame(self.sidebar,bg=SIDE)
+        self.button(self.side_manage,self.l("Renombrar","Rename"),self.rename_group,group=True).pack(side="left",fill="x",expand=True,padx=(0,4))
+        self.button(self.side_manage,self.l("Eliminar","Delete"),self.remove_group,group=True).pack(side="left",fill="x",expand=True)
 
-        self.main=tk.Frame(body,bg=PANEL,padx=20,pady=16);self.main.pack(side="left",fill="both",expand=True)
-        hero=tk.Frame(self.main,bg=PANEL);hero.pack(fill="x",pady=(0,14))
-        self.hero_icon=tk.Label(hero,bg=PANEL);self.hero_icon.pack(side="left",padx=(0,12))
+        self.main=tk.Frame(body,bg=PANEL,padx=20,pady=18);self.main.pack(side="left",fill="both",expand=True)
+        self.welcome=tk.Frame(self.main,bg=PANEL)
+        center=tk.Frame(self.welcome,bg=PANEL)
+        center.place(relx=.5,rely=.46,anchor="center")
+        if "rune" in self.images:tk.Label(center,image=self.images["rune"],bg=PANEL).pack(pady=(0,14))
+        self.welcome_title=self.text(center,self.l("Crea tu primera build","Create your first build"),24,TEXT,PANEL,True,justify="center");self.welcome_title.pack()
+        self.welcome_copy=self.text(center,self.l("Ponle un nombre a tu build e importa los archivos de tu guía.","Name your build and import its guide files."),11,MUTED,PANEL,wraplength=370,justify="center");self.welcome_copy.pack(pady=(8,20))
+        self.welcome_create=self.button(center,self.l("+ Crear build","+ Create build"),self.add_group,True);self.welcome_create.pack(ipadx=18,ipady=3)
+        self.welcome_example=self.text(center,self.l("Ej.: Mercenario de granadas","e.g. Grenade Mercenary"),10,"#727985",PANEL);self.welcome_example.pack(pady=(10,0))
+
+        self.work=tk.Frame(self.main,bg=PANEL)
+        hero=tk.Frame(self.work,bg=PANEL);hero.pack(fill="x",pady=(0,13))
+        self.hero_icon=tk.Label(hero,bg=PANEL);self.hero_icon.pack(side="left",padx=(0,14))
         details=tk.Frame(hero,bg=PANEL);details.pack(side="left",fill="x",expand=True)
-        self.heading=self.text(details,"",20,TEXT,PANEL,True,anchor="w",wraplength=365,justify="left");self.heading.pack(fill="x")
+        self.heading=self.text(details,"",21,TEXT,PANEL,True,anchor="w",wraplength=325,justify="left");self.heading.pack(fill="x")
         self.count=self.text(details,"",10,MUTED,PANEL,anchor="w");self.count.pack(fill="x",pady=(4,0))
         self.favorite_button=self.button(hero,"☆",self.toggle_favorite,group=True);self.favorite_button.pack(side="right")
-        tools_top=tk.Frame(self.main,bg=PANEL);tools_top.pack(fill="x",pady=(0,10))
-        self.button(tools_top,self.l("Importar archivos","Import files"),self.import_files,True,group=True).pack(side="left")
-        self.button(tools_top,self.l("Importar existentes","Import existing"),self.import_existing,group=True).pack(side="left",padx=7)
-        self.status_combo=self.combo(tools_top,(self.l("Todos","All files"),self.l("Activos","Active"),self.l("Externos","External"),self.l("Inactivos","Inactive")),0,self.set_status_filter)
-        self.status_combo.pack(side="right")
-        toolbar=tk.Frame(self.main,bg=PANEL);toolbar.pack(fill="x",pady=(0,12))
-        self.text(toolbar,self.l("Buscar archivos","Search files"),9,MUTED,PANEL).pack(side="left",padx=(0,7))
-        self.entry(toolbar,self.file_query).pack(side="left",fill="x",expand=True,ipady=6,padx=(0,8))
+        imports=tk.Frame(self.work,bg=PANEL);imports.pack(fill="x",pady=(0,12))
+        self.button(imports,self.l("+ Importar archivos","+ Import files"),self.import_files,True,group=True).pack(side="left")
+        self.button(imports,self.l("Desde BuildPlanner","From BuildPlanner"),self.import_existing,group=True).pack(side="left",padx=7)
+        self.button(imports,self.l("Abrir carpeta","Open folder"),self.open_library,group=True).pack(side="right")
+        toolbar=tk.Frame(self.work,bg=PANEL);toolbar.pack(fill="x",pady=(0,8))
+        self.text(toolbar,self.l("Buscar","Search"),9,MUTED,PANEL).pack(side="left",padx=(0,7))
+        self.entry(toolbar,self.file_query).pack(side="left",fill="x",expand=True,ipady=5,padx=(0,8))
         self.list_btn=self.button(toolbar,self.l("Lista","List"),lambda:self.set_view("list"));self.list_btn.pack(side="right",padx=(4,0))
         self.cards_btn=self.button(toolbar,self.l("Tarjetas","Cards"),lambda:self.set_view("cards"));self.cards_btn.pack(side="right")
+        filters=tk.Frame(self.work,bg=PANEL);filters.pack(fill="x",pady=(0,10))
+        self.status_buttons=[]
+        for i,name in enumerate((self.l("Todos","All"),self.l("Activos","Active"),self.l("Externos","External"),self.l("Inactivos","Inactive"))):
+            b=self.button(filters,name,lambda i=i:self.set_status_filter(i));b.pack(side="left",padx=(0,5));self.status_buttons.append(b)
+        self.selection_status=self.text(filters,"",10,MUTED,PANEL);self.selection_status.pack(side="right")
 
-        self.host=tk.Frame(self.main,bg=DEEP,highlightbackground=BORDER,highlightthickness=1);self.host.pack(fill="both",expand=True)
+        self.host=tk.Frame(self.work,bg=DEEP,highlightbackground=BORDER,highlightthickness=1);self.host.pack(fill="both",expand=True)
         self.list_frame=tk.Frame(self.host,bg=DEEP)
-        scrollbar=ttk.Scrollbar(self.list_frame,orient="vertical");scrollbar.pack(side="right",fill="y")
-        self.listbox=tk.Listbox(self.list_frame,yscrollcommand=scrollbar.set,selectmode="extended",bg=DEEP,fg=TEXT,
-            selectbackground="#58482D",selectforeground="#FFE0A0",highlightthickness=0,relief="flat",font=("Segoe UI",11),exportselection=False,activestyle="none")
+        scrollbar=ttk.Scrollbar(self.list_frame,orient="vertical",style="Slim.Vertical.TScrollbar")
+        self.listbox=tk.Listbox(self.list_frame,bg=DEEP,fg=TEXT,selectmode="extended",
+            selectbackground="#58482D",selectforeground="#FFE0A0",highlightthickness=0,relief="flat",font=("Segoe UI",11),exportselection=False,activestyle="none",bd=0)
         self.listbox.pack(fill="both",expand=True);scrollbar.config(command=self.listbox.yview)
+        self.listbox.config(yscrollcommand=lambda a,b:self.autoscroll(scrollbar,a,b,self.listbox))
         self.listbox.bind("<Double-Button-1>",lambda e:self.activate(False))
+        self.listbox.bind("<<ListboxSelect>>",lambda e:self.update_selection())
         self.card_frame=tk.Frame(self.host,bg=DEEP)
         self.canvas=tk.Canvas(self.card_frame,bg=DEEP,highlightthickness=0)
-        card_scroll=ttk.Scrollbar(self.card_frame,orient="vertical",command=self.canvas.yview);card_scroll.pack(side="right",fill="y")
-        self.canvas.config(yscrollcommand=card_scroll.set);self.canvas.pack(side="left",fill="both",expand=True)
+        card_scroll=ttk.Scrollbar(self.card_frame,orient="vertical",style="Slim.Vertical.TScrollbar",command=self.canvas.yview)
+        self.canvas.pack(side="left",fill="both",expand=True)
+        self.canvas.config(yscrollcommand=lambda a,b:self.autoscroll(card_scroll,a,b,self.canvas))
         self.card_inner=tk.Frame(self.canvas,bg=DEEP,padx=8,pady=8)
         self.card_window=self.canvas.create_window((0,0),window=self.card_inner,anchor="nw")
         self.card_inner.bind("<Configure>",lambda e:self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>",self.resize_cards)
         self.canvas.bind("<MouseWheel>",self.scroll_cards)
-        self.empty_hint=self.text(self.host,"",13,"#858B95",DEEP,justify="center",wraplength=400)
-        self.drop_hint=self.text(self.main,self.l("Arrastra archivos .build o ZIP aquí" if self.dnd else "Importa archivos .build o ZIP desde el botón","Drop .build or ZIP files here" if self.dnd else "Import .build or ZIP files using the button"),9,MUTED,PANEL)
+        self.empty_hint=self.text(self.host,"",13,MUTED,DEEP,justify="center",wraplength=400)
+        self.drop_hint=self.text(self.work,self.l("Arrastra archivos .build o ZIP aquí" if self.dnd else "Importa archivos .build o ZIP desde el botón","Drop .build or ZIP files here" if self.dnd else "Import .build or ZIP files using the button"),9,MUTED,PANEL)
         self.drop_hint.pack(anchor="w",pady=(6,0))
-        actions=tk.Frame(self.main,bg=PANEL);actions.pack(fill="x",pady=(10,8))
-        self.button(actions,self.l("Renombrar","Rename"),self.rename,group=True).pack(side="left")
-        self.button(actions,self.l("Eliminar","Delete"),self.remove,group=True).pack(side="left",padx=5)
-        self.button(actions,self.l("Mover a…","Move to…"),self.move_selected,group=True).pack(side="left")
-        self.button(actions,self.l("Duplicados","Duplicates"),self.show_duplicates,group=True).pack(side="left",padx=5)
-        self.button(actions,self.l("Abrir carpeta","Open folder"),self.open_library,group=True).pack(side="right")
-        bottom=tk.Frame(self.main,bg=PANEL);bottom.pack(fill="x")
-        self.button(bottom,self.l("Activar selección","Activate selection"),lambda:self.activate(False),True,group=True).pack(side="left")
-        self.button(bottom,self.l("Activar build","Activate build"),lambda:self.activate(True),group=True).pack(side="left",padx=7)
-        self.button(bottom,self.l("Desactivar","Deactivate"),self.deactivate).pack(side="right")
-        foot=tk.Frame(self,bg=BG,padx=22,pady=12);foot.pack(fill="x")
-        self.status=self.text(foot,"",10,GREEN,BG);self.status.pack(side="left")
-        self.button(foot,self.l("Actualizar vista","Refresh view"),lambda:self.safely(self.refresh)).pack(side="left",padx=10)
-        self.button(foot,self.l("Abrir BuildPlanner","Open BuildPlanner"),self.open_game).pack(side="right")
-        if self.dnd:
-            for widget in (self.host,self.listbox,self.canvas,self.card_inner,self.empty_hint,self.drop_hint,self.tree):
-                self.register_drop(widget)
+        selection_bar=tk.Frame(self.work,bg=PANEL);selection_bar.pack(fill="x",pady=(12,0))
+        self.activate_build_btn=self.button(selection_bar,self.l("Activar build","Activate build"),lambda:self.activate(True),True,group=True);self.activate_build_btn.pack(side="left")
+        self.activate_selection_btn=self.button(selection_bar,self.l("Activar selección","Activate selection"),lambda:self.activate(False),group=True);self.activate_selection_btn.pack(side="left",padx=7)
+        self.file_actions_btn=self.button(selection_bar,self.l("Más acciones","More actions"),self.file_actions,group=True);self.file_actions_btn.pack(side="left")
+        self.button(selection_bar,self.l("Desactivar","Deactivate"),self.deactivate).pack(side="right")
+
+        self.register_drop_zone()
         self.group_query.trace_add("write",lambda *a:self.safely(self.apply_group_filter))
         self.file_query.trace_add("write",lambda *a:self.safely(self.refresh_files))
         self.refresh_groups();self.refresh()
+
+    def register_drop_zone(self):
+        if self.dnd:
+            for widget in (self.host,self.listbox,self.canvas,self.card_inner,self.empty_hint,self.drop_hint,self.tree,self.welcome):
+                self.register_drop(widget)
+    def autoscroll(self,scroll,first,last,sibling):
+        scroll.set(first,last)
+        visible=float(first)>0.001 or float(last)<0.999
+        if visible and not scroll.winfo_manager():scroll.pack(side="right",fill="y",before=sibling)
+        elif not visible and scroll.winfo_manager():scroll.pack_forget()
+    def paint_segments(self,buttons,index):
+        for i,b in enumerate(buttons):
+            b.config(bg="#403322" if i==index else TILE,fg=GOLD if i==index else MUTED)
+    def update_selection(self):
+        if not hasattr(self,"selection_status"):return
+        n=len(self.selected())
+        self.selection_status.config(text=self.l(f"{n} seleccionados",f"{n} selected") if n else "")
+        self.activate_selection_btn.config(state="normal" if n else "disabled")
+        self.file_actions_btn.config(state="normal" if n else "disabled")
+        self.activate_build_btn.config(state="normal" if self.all_names else "disabled",bg=GOLD if self.all_names else TILE,fg=BG if self.all_names else MUTED)
+    def file_actions(self):
+        if not self.selected():return
+        choices=[(self.l("Renombrar archivo","Rename file"),self.rename),
+                 (self.l("Mover a otra build","Move to another build"),self.move_selected),
+                 (self.l("Buscar duplicados","Find duplicates"),self.show_duplicates),
+                 (self.l("Eliminar archivos","Delete files"),self.remove)]
+        dlg=self.modal_window(self.l("Acciones de archivo","File actions"),400)
+        self.text(dlg,self.l("Acciones disponibles","Available actions"),17,TEXT,PANEL,True).pack(anchor="w",padx=22,pady=(20,15))
+        for label,action in choices:
+            self.button(dlg,label,lambda a=action:(dlg.destroy(),a())).pack(fill="x",padx=22,pady=3)
+        self.button(dlg,self.l("Cancelar","Cancel"),dlg.destroy).pack(anchor="e",padx=22,pady=18)
+        self.center_modal(dlg,self)
+        dlg.grab_set()
 
     def register_drop(self,widget):
         try:widget.drop_target_register(self.dnd_type);widget.dnd_bind("<<Drop>>",self.on_drop)
@@ -205,11 +337,11 @@ class App(tk.Tk):
         self.sidebar_visible=not self.sidebar_visible
         if self.sidebar_visible:self.sidebar.pack(side="left",fill="y",before=self.main,padx=(0,12))
         else:self.sidebar.pack_forget()
-        self.sidebar_toggle.config(text=self.l("Ocultar panel","Hide sidebar") if self.sidebar_visible else self.l("Mostrar panel","Show sidebar"))
+        self.sidebar_toggle.config(text=self.l("☰ Panel","☰ Sidebar"))
     def set_group_filter(self,index):
-        self.favorite_only=bool(index);self.apply_group_filter()
+        self.favorite_only=bool(index);self.paint_segments(self.build_filter_buttons,index);self.apply_group_filter()
     def set_status_filter(self,index):
-        self.status_filter=("all","activa","externa","inactive")[index];self.refresh_files()
+        self.status_filter=("all","activa","externa","inactive")[index];self.paint_segments(self.status_buttons,index);self.refresh_files()
     def apply_group_filter(self):
         groups=self.manager.filtered_groups(self.group_query.get(),self.favorite_only)
         if self.group not in groups:
@@ -226,18 +358,24 @@ class App(tk.Tk):
             params={"image":self.small_images[icon_key(group)]} if icon_key(group) in self.small_images else {}
             self.tree.insert(parent,"end",iid=group,text=("★ " if group in favorites else "")+name,open=group in opened or not parent,**params)
         if self.group and self.tree.exists(self.group):self.tree.selection_set(self.group);self.tree.see(self.group)
-        self.group_count.config(text=str(len(self.manager.groups())))
+        total=len(self.manager.groups())
+        self.group_count.config(text=str(total))
+        self.paint_segments(self.build_filter_buttons,int(self.favorite_only))
+        if total and not self.side_filters.winfo_manager():self.side_filters.pack(fill="x",before=self.tree_frame)
+        elif not total:self.side_filters.pack_forget()
+        if total and self.group and not self.side_manage.winfo_manager():self.side_manage.pack(fill="x",pady=(8,0))
+        elif not self.group:self.side_manage.pack_forget()
         if groups:self.tree_example.place_forget()
         else:
-            self.tree_example.config(text=self.l("Sin coincidencias","No matches") if self.manager.groups() else self.l("Ej.: Mercenario de granadas","e.g. Grenade Mercenary"))
-            self.tree_example.place(x=8,y=14)
+            self.tree_example.config(text=self.l("Sin coincidencias","No matches") if self.manager.groups() else self.l("Todavía no tienes builds.\n\nEj.: Mercenario de granadas","No builds yet.\n\ne.g. Grenade Mercenary"))
+            self.tree_example.place(x=6,y=12)
     def on_tree_select(self,event=None):
         items=self.tree.selection()
         if items and items[0]!=self.group:
             self.group=items[0];self.card_selected.clear();self.listbox.selection_clear(0,"end");self.file_query.set("");self.safely(self.refresh)
     def select_group(self,group):
         self.group=group
-        self.favorite_only=False;self.build_filter.current(0)
+        self.favorite_only=False;self.paint_segments(self.build_filter_buttons,0)
         if self.group_query.get():self.group_query.set("")
         self.card_selected.clear();self.listbox.selection_clear(0,"end");self.file_query.set("")
         self.refresh_groups();self.refresh()
@@ -248,6 +386,17 @@ class App(tk.Tk):
         groups=self.manager.groups()
         if self.group is not None and self.group not in groups:self.group=None
         for button in self.group_controls:button.config(state="normal" if self.group else "disabled")
+        if self.group:
+            self.welcome.pack_forget()
+            if not self.work.winfo_manager():self.work.pack(fill="both",expand=True)
+            if not self.side_manage.winfo_manager():self.side_manage.pack(fill="x",pady=(8,0))
+        else:
+            self.work.pack_forget();self.side_manage.pack_forget()
+            if not self.welcome.winfo_manager():self.welcome.pack(fill="both",expand=True)
+            filtered=bool(groups)
+            self.welcome_title.config(text=self.l("No hay coincidencias","No matches") if filtered else self.l("Crea tu primera build","Create your first build"))
+            self.welcome_copy.config(text=self.l("Cambia el filtro o crea una build nueva.","Change the filter or create a new build.") if filtered else self.l("Ponle un nombre a tu build e importa los archivos de tu guía.","Name your build and import its guide files."))
+            self.welcome_example.config(text="" if filtered else self.l("Ej.: Mercenario de granadas","e.g. Grenade Mercenary"))
         key=icon_key(self.group or "")
         self.hero_icon.config(image=self.images.get(key,""))
         self.heading.config(text=self.group.replace("/","  /  ") if self.group else self.l("Tu biblioteca","Your library"))
@@ -272,13 +421,14 @@ class App(tk.Tk):
             if name in self.card_selected:self.listbox.selection_set(idx)
         self.empty_hint.place_forget()
         self.list_frame.pack_forget();self.card_frame.pack_forget()
-        self.list_btn.config(bg=GOLD if self.view=="list" else TILE,fg=BG if self.view=="list" else TEXT)
-        self.cards_btn.config(bg=GOLD if self.view=="cards" else TILE,fg=BG if self.view=="cards" else TEXT)
+        self.paint_segments([self.cards_btn,self.list_btn],0 if self.view=="cards" else 1)
+        self.paint_segments(self.status_buttons,("all","activa","externa","inactive").index(self.status_filter))
         if self.view=="cards":self.card_frame.pack(fill="both",expand=True);self.render_cards()
         else:self.list_frame.pack(fill="both",expand=True)
         if not self.names:
             text=self.l("Sin coincidencias","No matches") if self.all_names else self.l("Importa los archivos .build o ZIP de tu guía","Import your guide's .build or ZIP files") if self.group else self.l("Crea tu primera build\nEj.: Mercenario de granadas","Create your first build\ne.g. Grenade Mercenary")
             self.empty_hint.config(text=text);self.empty_hint.place(relx=.5,rely=.5,anchor="center")
+        self.update_selection()
     def set_view(self,view):
         previous=set(self.selected())
         self.view=view;self.manager.set_preference("view",view);self.refresh_files(previous)
@@ -287,6 +437,7 @@ class App(tk.Tk):
         if self.view=="cards":self.render_cards()
     def scroll_cards(self,event):
         self.canvas.yview_scroll(-int(event.delta/120) if event.delta else 0,"units")
+        return "break"
     def render_cards(self):
         for widget in self.card_inner.winfo_children():widget.destroy()
         columns=2 if self.canvas.winfo_width()>590 else 1
@@ -312,19 +463,20 @@ class App(tk.Tk):
         if b:
             selected=name in self.card_selected
             b.config(text=("✓ " if selected else "  ")+Path(name).stem+"\n"+self.status_text(self.statuses.get(name,"")),bg="#3B3022" if selected else TILE,fg=GOLD if selected else GREEN if self.statuses.get(name)=="activa" else GOLD if self.statuses.get(name)=="externa" else TEXT)
+        self.update_selection()
     def selected(self):
         if self.view=="cards":return [n for n in self.names if n in self.card_selected]
         return [self.names[i] for i in self.listbox.curselection() if i<len(self.names)] if hasattr(self,"listbox") else []
     def add_group(self):
-        name=simpledialog.askstring(self.l("Crear build","Create build"),self.l("Nombre de la build:\nEj.: Mercenario de granadas","Build name:\ne.g. Grenade Mercenary"),parent=self)
+        name=self.ask_name(self.l("Crear build","Create build"),self.l("Nombre de la build:\nEj.: Mercenario de granadas","Build name:\ne.g. Grenade Mercenary"),parent=self)
         if name:self.safely(lambda:self.select_group(self.manager.add_group(name.strip())))
     def rename_group(self):
         if not self.group:return
-        name=simpledialog.askstring(self.l("Renombrar build","Rename build"),self.l("Nuevo nombre:","New name:"),initialvalue=self.group.rsplit("/",1)[-1],parent=self)
+        name=self.ask_name(self.l("Renombrar build","Rename build"),self.l("Nuevo nombre:","New name:"),initialvalue=self.group.rsplit("/",1)[-1],parent=self)
         if name:self.safely(lambda:self.select_group(self.manager.rename_group(self.group,name)))
     def remove_group(self):
         if not self.group:return
-        if not messagebox.askyesno(self.l("Eliminar build","Delete build"),self.l(f"¿Mover '{self.group}' y todos sus archivos y subcarpetas a la papelera? Las copias activas se conservan hasta desactivar.",f"Move '{self.group}' and all its files and subfolders to the app trash? Active copies remain until deactivated."),parent=self):return
+        if not self.confirm(self.l("Eliminar build","Delete build"),self.l(f"¿Mover '{self.group}' y todos sus archivos y subcarpetas a la papelera? Las copias activas se conservan hasta desactivar.",f"Move '{self.group}' and all its files and subfolders to the app trash? Active copies remain until deactivated."),parent=self):return
         def action():
             self.manager.remove_group(self.group)
             groups=self.manager.groups();self.select_group(groups[0] if groups else None)
@@ -334,7 +486,7 @@ class App(tk.Tk):
         if not names:return self.info(self.l("Mover","Move"),self.l("Selecciona al menos un archivo.","Select at least one file."))
         targets=[g for g in self.manager.groups() if g!=self.group]
         if not targets:return self.info(self.l("Mover","Move"),self.l("Crea otra build primero.","Create another build first."))
-        dialog=tk.Toplevel(self);dialog.title(self.l("Mover archivos","Move files"));dialog.configure(bg=PANEL);dialog.geometry("420x390");dialog.transient(self);dialog.grab_set()
+        dialog=tk.Toplevel(self);dialog.title(self.l("Mover archivos","Move files"));dialog.configure(bg=PANEL);dialog.geometry("420x390");dialog.transient(self);dialog.grab_set();self.dark_title(dialog)
         self.text(dialog,self.l("Selecciona el destino","Select destination"),12,TEXT,PANEL,True).pack(anchor="w",padx=15,pady=12)
         items=tk.Listbox(dialog,bg=DEEP,fg=TEXT,selectbackground="#58482D",exportselection=False);items.pack(fill="both",expand=True,padx=15)
         for group in targets:items.insert("end",group)
@@ -369,7 +521,7 @@ class App(tk.Tk):
         def action():
             paths=self.manager.existing_builds()
             if not paths:return self.info(self.l("Importar existentes","Import existing"),self.l("No hay archivos externos en BuildPlanner.","No external files in BuildPlanner."))
-            dialog=tk.Toplevel(self);dialog.title(self.l("Importar existentes","Import existing"));dialog.configure(bg=PANEL);dialog.geometry("650x470");dialog.transient(self);dialog.grab_set()
+            dialog=tk.Toplevel(self);dialog.title(self.l("Importar existentes","Import existing"));dialog.configure(bg=PANEL);dialog.geometry("650x470");dialog.transient(self);dialog.grab_set();self.dark_title(dialog)
             self.text(dialog,self.l("Archivos externos detectados","External files detected"),17,GOLD,PANEL,True).pack(anchor="w",padx=18,pady=(15,5))
             self.text(dialog,self.l("Destino: ","Destination: ")+self.group,10,MUTED,PANEL).pack(anchor="w",padx=18,pady=(0,10))
             frame=tk.Frame(dialog,bg=PANEL);frame.pack(fill="both",expand=True,padx=18)
@@ -382,7 +534,7 @@ class App(tk.Tk):
             def do_import():
                 names=[paths[i].name for i in items.curselection()]
                 if not names:return
-                if archive.get() and not messagebox.askyesno(self.l("Confirmar respaldo","Confirm backup"),self.l(f"¿Respaldar y retirar {len(names)} archivos del juego? Solo se retirarán tras verificar el contenido.",f"Back up and remove {len(names)} game files? Only verified copies will be removed."),parent=dialog):return
+                if archive.get() and not self.confirm(self.l("Confirmar respaldo","Confirm backup"),self.l(f"¿Respaldar y retirar {len(names)} archivos del juego? Solo se retirarán tras verificar el contenido.",f"Back up and remove {len(names)} game files? Only verified copies will be removed."),parent=dialog):return
                 def run():
                     try: imported,archived,folder=self.manager.import_existing(self.group,names,archive.get())
                     finally:self.refresh()
@@ -393,7 +545,7 @@ class App(tk.Tk):
         self.safely(action)
     def ensure_game(self):
         if not self.manager.game.is_dir():
-            messagebox.showwarning(self.l("Carpeta no encontrada","Folder not found"),self.l("Selecciona BuildPlanner en Configuración.","Select BuildPlanner in Settings."),parent=self);self.settings()
+            self.info(self.l("Carpeta no encontrada","Folder not found"),self.l("Selecciona BuildPlanner en Configuración.","Select BuildPlanner in Settings."),parent=self);self.settings()
         return self.manager.game.is_dir()
     def activate(self,all_group):
         names=self.all_names if all_group else self.selected()
@@ -415,12 +567,12 @@ class App(tk.Tk):
     def rename(self):
         names=self.selected()
         if len(names)!=1:return self.info(self.l("Renombrar","Rename"),self.l("Selecciona un solo archivo.","Select exactly one file."))
-        new=simpledialog.askstring(self.l("Renombrar","Rename"),self.l("Nuevo nombre:","New name:"),initialvalue=Path(names[0]).stem,parent=self)
+        new=self.ask_name(self.l("Renombrar","Rename"),self.l("Nuevo nombre:","New name:"),initialvalue=Path(names[0]).stem,parent=self)
         if new:self.safely(lambda:(self.manager.rename(self.group,names[0],new),self.refresh()))
     def remove(self):
         names=self.selected()
         if not names:return
-        if messagebox.askyesno(self.l("Eliminar","Delete"),self.l(f"¿Mover {len(names)} archivos a la papelera? Las copias activas no se modifican hasta desactivar.",f"Move {len(names)} files to the app trash? Active copies remain until deactivated."),parent=self):
+        if self.confirm(self.l("Eliminar","Delete"),self.l(f"¿Mover {len(names)} archivos a la papelera? Las copias activas no se modifican hasta desactivar.",f"Move {len(names)} files to the app trash? Active copies remain until deactivated."),parent=self):
             self.safely(lambda:([self.manager.remove(self.group,n) for n in names],self.refresh()))
     def settings(self):
         path=filedialog.askdirectory(parent=self,title=self.l("Selecciona BuildPlanner","Select BuildPlanner"),initialdir=str(self.manager.game if self.manager.game.exists() else Path.home()))
