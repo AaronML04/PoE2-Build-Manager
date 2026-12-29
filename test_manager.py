@@ -10,7 +10,9 @@ from manager import (Manager, filter_files, read_build, build_levels, build_guid
 class ManagerTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
-        self.root=Path(self.temp.name)
+        # Windows may return an 8.3 alias for TEMP (e.g. RUNNER~1).
+        # Match the canonical paths used by Manager and uninstall_app.
+        self.root=Path(self.temp.name).resolve()
         self.m=Manager(self.root/"app")
         self.m.add_group("Mercenario")
         self.m.add_group("Bruja")
@@ -384,7 +386,7 @@ class ManagerTests(unittest.TestCase):
 
 class CleanupTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name).resolve()
         self.target=self.root/"app";self.target.mkdir()
         self.tmp=self.root/"temp";self.tmp.mkdir()
         for name in ("PoE2BuildManager.exe","manager.py","app.pyw"):(self.target/name).write_bytes(b"original")
@@ -444,7 +446,7 @@ class CleanupTests(unittest.TestCase):
 
 class UninstallTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
+        self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name).resolve()
         self.target=self.root/"installed";self.target.mkdir()
         self.base=self.root/"PoE2BuildManager"
         self.m=Manager(self.base)
@@ -516,7 +518,7 @@ class UninstallTests(unittest.TestCase):
 class UpdateTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory()
-        self.root=Path(self.temp.name)
+        self.root=Path(self.temp.name).resolve()
         self.stage=self.root/"stage";self.stage.mkdir()
         self.target=self.root/"app";self.target.mkdir()
         self.old="a"*40;self.new="b"*40
@@ -594,7 +596,7 @@ class UpdateTests(unittest.TestCase):
 
 class VisualUpdateTests(unittest.TestCase):
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory();self.target=Path(self.temp.name)
+        self.temp=tempfile.TemporaryDirectory();self.target=Path(self.temp.name).resolve()
         (self.target/"manager.py").write_text("# source")
         self.rev="a"*40
     def tearDown(self):self.temp.cleanup()

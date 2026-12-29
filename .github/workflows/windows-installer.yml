@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [develop]
-    paths: ['.github/workflows/windows-installer.yml']
+    paths: ['.github/workflows/windows-installer.yml', 'test_manager.py']
 permissions:
   contents: read
 jobs:
