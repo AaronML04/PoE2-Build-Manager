@@ -1,6 +1,6 @@
-import unittest, tempfile, zipfile
+import unittest, tempfile, zipfile, json, os
 from pathlib import Path
-from manager import Manager, filter_files
+from manager import Manager, filter_files, read_build, build_levels, build_guide, safe_guide_url, build_entries, PROGRESS_STAGES
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -144,7 +144,7 @@ class ManagerTests(unittest.TestCase):
         self.m.state.pop("schema",None);self.m.save()
         old_state=dict(self.m.state)
         restarted=Manager(self.m.base)
-        self.assertEqual(restarted.state["schema"],3)
+        self.assertEqual(restarted.state["schema"],4)
         self.assertEqual(restarted.state["managed"],old_state["managed"])
         self.assertEqual(restarted.game,self.game)
         self.assertEqual(restarted.build("Mercenario","a.build").read_bytes(),b"a")
@@ -267,5 +267,58 @@ class ManagerTests(unittest.TestCase):
     def test_invalid_nested_path(self):
         with self.assertRaises(ValueError):self.m.group_path("Mercenario/../Bruja")
         with self.assertRaises(ValueError):self.m.add_group("x","Mercenario/../Bruja")
+
+    def test_read_build_preserves_original(self):
+        data={"name":"Test","author":"A","description":"Example","ascendancy":"Mercenary1",
+              "link":"https://mobalytics.gg/poe-2/builds/example",
+              "skills":[{"id":"test","level_interval":[1,12],"support_skills":[{"id":"support","level_interval":5}]}],
+              "passives":["node",{"id":"other","level_interval":[12,30]}],
+              "inventory_slots":[{"inventory_id":"Weapon1","level_interval":[40,100]}]}
+        raw=json.dumps(data).encode("utf-8-sig")
+        self.m.import_files("Mercenario",[self.source("test.build",raw)])
+        p=self.m.build("Mercenario","test.build")
+        self.assertEqual(read_build(p),data)
+        self.assertEqual(build_levels(data),[1,5,12,30,40,100])
+        self.assertEqual(build_guide(data),data["link"])
+        self.assertEqual(build_entries(data,"passives"),data["passives"])
+        self.assertEqual(p.read_bytes(),raw)
+
+    def test_unsupported_format(self):
+        for raw in (b"not-json",b"[]",b"{}",b'{"name":5}'):
+            with self.assertRaises(ValueError):read_build(self.source("bad.build",raw))
+        self.assertEqual(build_levels({"skills":"invalid","passives":[{"level_interval":[-1,True,101,"x",7]}]}),[7])
+
+    def test_safe_guide(self):
+        for url in ("file:///C:/test","javascript:alert(1)","https://","https://user:pass@example.com","https://example.com:bad","https://example.com/a b","https://example.com\\evil"):
+            self.assertEqual(safe_guide_url(url),"")
+        self.assertEqual(safe_guide_url(" https://maxroll.gg/poe2/ "),"https://maxroll.gg/poe2/")
+        self.assertEqual(build_guide({"link":"javascript:x","url":"https://example.com"}),"https://example.com")
+        with self.assertRaises(ValueError):self.m.save_profile("Mercenario",guide="file:///test")
+        self.assertEqual(self.m.profile("Mercenario")["guide"],"")
+
+    def test_profile_lifecycle(self):
+        child=self.m.add_group("Granadas","Mercenario")
+        self.m.save_profile(child,"Notas","https://mobalytics.gg/poe-2",["Fuego","fuego","Granadas"],"crossbow",["act1","act4","invalid"])
+        again=Manager(self.m.base)
+        self.assertEqual(again.profile(child),{"notes":"Notas","guide":"https://mobalytics.gg/poe-2","tags":["Fuego","Granadas"],"icon":"crossbow","progress":["act1","act4"]})
+        again.rename_group("Mercenario","Merc")
+        self.assertEqual(again.profile("Merc/Granadas")["notes"],"Notas")
+        self.assertEqual(again.filtered_groups("fuego"),["Merc","Merc/Granadas"])
+        again.remove_group("Merc")
+        self.assertEqual(again.state["build_metadata"],{})
+
+    def test_profile_sort_and_backup(self):
+        child=self.m.add_group("Child","Mercenario")
+        self.m.save_profile("Mercenario",progress=PROGRESS_STAGES,notes="My note")
+        self.m.save_profile(child,progress=["act1"])
+        self.assertEqual(self.m.filtered_groups(sort="progress"),["Mercenario",child,"Bruja"])
+        os.utime(self.m.group_path("Bruja"),(2000000000,2000000000))
+        self.assertEqual(self.m.filtered_groups(sort="recent")[0],"Bruja")
+        dest=self.m.backup(self.root/"backup-profile.zip")
+        with zipfile.ZipFile(dest) as z:
+            self.assertEqual(json.loads(z.read("_manager_metadata.json"))["build_metadata"]["Mercenario"]["notes"],"My note")
+        backup,_=self.m.reset_library()
+        self.assertEqual(self.m.state["build_metadata"],{})
+        self.assertEqual(json.loads((backup/"config.json").read_text())["build_metadata"]["Mercenario"]["notes"],"My note")
 
 if __name__=="__main__":unittest.main()

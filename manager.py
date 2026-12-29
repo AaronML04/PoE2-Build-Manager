@@ -2,10 +2,68 @@
 from pathlib import Path
 import hashlib, json, os, re, shutil, tempfile, time, zipfile, unicodedata
 from datetime import datetime
+from urllib.parse import urlsplit
 
 CLASSES = ["Mercenario", "Hechicera", "Guerrero", "Exploradora", "Monje", "Bruja", "Druida", "Cazadora", "Otros"]
 MAX_FILE = 25 * 1024 * 1024
 MAX_TOTAL = 150 * 1024 * 1024
+
+PROGRESS_STAGES = ("act1", "act2", "act3", "act4", "pre_endgame", "endgame")
+PROFILE_ICONS = ("auto", "crossbow", "staff", "axe", "bow", "fist", "skull", "leaf", "daggers", "rune")
+
+def safe_guide_url(value):
+    """Only explicit web links; never interpret file contents as commands."""
+    if not isinstance(value, str): return ""
+    value=value.strip()
+    if not value or len(value)>4096 or any(c.isspace() or ord(c)<32 or c in '\\<>"' for c in value): return ""
+    try:
+        url=urlsplit(value)
+        if url.scheme.lower() not in ("https","http") or not url.hostname or url.username or url.password: return ""
+        if url.netloc.endswith(":"): return ""
+        _=url.port
+        return value
+    except ValueError:
+        return ""
+
+def read_build(path):
+    """Read the experimental V1 JSON format without changing the source."""
+    with Path(path).open("rb") as f:
+        raw=f.read(MAX_FILE+1)
+    if len(raw)>MAX_FILE: raise ValueError("Archivo demasiado grande / File too large.")
+    try:
+        data=json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Formato .build no reconocido / Unrecognized .build format.") from exc
+    if not isinstance(data,dict) or not isinstance(data.get("name"),str):
+        raise ValueError("Falta el nombre de la build / Missing build name.")
+    return data
+
+def build_guide(data):
+    for key in ("link","url","guide_url","source_url"):
+        url=safe_guide_url(data.get(key))
+        if url:return url
+    return ""
+
+def build_entries(data,key):
+    value=data.get(key)
+    return value if isinstance(value,list) else []
+
+def build_levels(data):
+    """Explicit level markers only: no inferred act or level recommendations."""
+    points=set()
+    def collect(entries):
+        for entry in entries:
+            if not isinstance(entry,dict):continue
+            val=entry.get("level_interval")
+            values=val if isinstance(val,list) else [val]
+            points.update(v for v in values if type(v) is int and 0<=v<=100)
+    for key in ("skills","passives","inventory_slots"):
+        entries=build_entries(data,key)
+        collect(entries)
+        if key=="skills":
+            for entry in entries:
+                if isinstance(entry,dict):collect(build_entries(entry,"support_skills"))
+    return sorted(points)
 
 def fingerprint(path):
     with path.open("rb") as f:
@@ -72,7 +130,7 @@ class Manager:
                 old=self.library/name
                 if old.is_dir() and not linked(old) and not any(old.iterdir()):
                     old.rmdir()
-        self.state["schema"] = 3
+        self.state["schema"] = 4
         self.last_duplicates = []
         self.last_activation_skipped = []
         self.save()
@@ -114,16 +172,52 @@ class Manager:
     def set_preference(self,key,value):
         self.state.setdefault("preferences",{})[key]=value
         self.save()
-    def filtered_groups(self,query="",favorites_only=False):
+    def profile(self,group):
+        self.group_path(group)
+        raw=self.state.get("build_metadata",{}).get(group,{})
+        return {"notes":raw.get("notes",""),"guide":raw.get("guide",""),
+                "tags":list(raw.get("tags",[])), "icon":raw.get("icon","auto"),
+                "progress":[s for s in PROGRESS_STAGES if s in raw.get("progress",[])]}
+
+    def save_profile(self,group,notes="",guide="",tags=(),icon="auto",progress=()):
+        self.group_path(group)
+        if guide.strip() and not safe_guide_url(guide):
+            raise ValueError("Usa una URL http:// o https:// válida / Use a valid web URL.")
+        if icon not in PROFILE_ICONS:raise ValueError("Icono no válido / Invalid icon.")
+        unique=[]
+        for tag in tags:
+            tag=tag.strip()[:80]
+            if tag and search_key(tag) not in [search_key(t) for t in unique]:unique.append(tag)
+        self.state.setdefault("build_metadata",{})[group]={
+            "notes":notes[:30000],"guide":safe_guide_url(guide),"tags":unique[:30],
+            "icon":icon,"progress":[s for s in PROGRESS_STAGES if s in progress]}
+        self.save()
+
+    def filtered_groups(self,query="",favorites_only=False,sort="name"):
         groups=self.groups()
         favorites=self.favorites() if favorites_only else set()
         q=search_key(query.strip())
-        matched={g for g in groups if q in search_key(g) and (not favorites_only or g in favorites)}
+        matched={g for g in groups if q in search_key(g+" "+" ".join(self.profile(g)["tags"])) and (not favorites_only or g in favorites)}
         visible=set(matched)
         for group in matched:
             parts=group.split("/")
             visible.update("/".join(parts[:i]) for i in range(1,len(parts)))
-        return [g for g in groups if g in visible]
+        children={}
+        for g in groups:
+            if g in visible:children.setdefault(g.rpartition("/")[0],[]).append(g)
+        def key(g):
+            name=search_key(g)
+            if sort=="progress":return (-len(self.profile(g)["progress"]),name)
+            if sort=="recent":
+                folder=self.group_path(g)
+                return (-max([folder.stat().st_mtime]+[p.stat().st_mtime for p in self.builds(g)]),name)
+            return (name,)
+        def walk(parent):
+            result=[]
+            for g in sorted(children.get(parent,[]),key=key):
+                result.append(g);result.extend(walk(g))
+            return result
+        return walk("")
     def group_path(self,group):
         p=self.library
         for part in group.split("/"):
@@ -159,6 +253,8 @@ class Manager:
         new=dest.relative_to(self.library).as_posix()
         favorites=self.state.get("favorites",[])
         self.state["favorites"]=[new+g[len(group):] if g==group or g.startswith(group+"/") else g for g in favorites]
+        profiles=self.state.get("build_metadata",{})
+        self.state["build_metadata"]={new+g[len(group):] if g==group or g.startswith(group+"/") else g:v for g,v in profiles.items()}
         self._update_records(group,new)
         return new
     def remove_group(self,group):
@@ -168,6 +264,7 @@ class Manager:
         dest=self._unique(trash,p.name)
         p.rename(dest)
         self.state["favorites"]=[g for g in self.state.get("favorites",[]) if g!=group and not g.startswith(group+"/")]
+        self.state["build_metadata"]={g:v for g,v in self.state.get("build_metadata",{}).items() if g!=group and not g.startswith(group+"/")}
         self.save()
         # Active copies remain until deactivation; the original is recoverable.
         return dest
@@ -371,6 +468,7 @@ class Manager:
         self.library.rename(backup/"Biblioteca")
         self.library.mkdir()
         self.state["favorites"]=[]
+        self.state["build_metadata"]={}
         self.save()
         removed=[]
         for source,dest,digest in verified:
@@ -389,6 +487,7 @@ class Manager:
         dest=Path(destination)
         if dest.exists(): raise ValueError("La copia ya existe.")
         with zipfile.ZipFile(dest,"x",zipfile.ZIP_DEFLATED) as z:
+            z.writestr("_manager_metadata.json",json.dumps({"build_metadata":self.state.get("build_metadata",{}),"favorites":self.state.get("favorites",[])},ensure_ascii=False,indent=2))
             for group in self.groups():
                 for p in self.builds(group):
                     z.write(p, f"{group}/{p.name}")

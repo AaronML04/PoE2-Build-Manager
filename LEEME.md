@@ -1,4 +1,16 @@
-# PoE II Build Manager · 1.2.1
+# PoE II Build Manager · 1.3
+
+## Novedades 1.3
+
+- Pulsa **Detalles** o haz doble clic en un archivo para consultar su ficha. El selector permite cambiar de variante.
+- Lectura JSON del formato .build V1: nombre, autor, descripción, clase/ascendencia (si constan), habilidades, soportes, pasivas, equipo y niveles explícitos. Los identificadores internos se muestran tal cual; no se calculan DPS ni estadísticas. Los archivos incompatibles siguen pudiendo gestionarse.
+- En **Mi progreso**, añade notas, etiquetas separadas por comas, icono personalizado y marca las etapas Acto 1–4, Preparar endgame y Endgame. El progreso es manual.
+- Pega el enlace de una guía de Mobalytics, Maxroll u otra web. El botón **Abrir guía** abre el navegador; si el archivo declara un enlace web, se detecta automáticamente. El enlace manual tiene prioridad. No se descargan builds ni se consultan webs automáticamente.
+- Ordena por nombre, fecha de modificación de la carpeta/archivos o etapas completadas. Busca también por etiquetas.
+- Las preferencias personales se guardan en config.json, separadas de los .build originales. El ZIP de respaldo incluye _manager_metadata.json (respaldo de notas, etiquetas, iconos, enlaces, progreso y favoritos; su restauración es manual).
+- Compatible con la biblioteca existente; no necesitas reinstalar ni eliminar tus builds.
+
+
 
 Gestor de escritorio independiente para las guías locales de Path of Exile 2. No modifica el juego ni necesita acceso a tu cuenta.
 
@@ -71,4 +83,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.2.1 de desarrollo: lógica verificada mediante 31 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.3 de desarrollo: lógica verificada mediante 36 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
