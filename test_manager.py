@@ -725,12 +725,62 @@ class FinalVersionTests(ManagerTests):
         from manager import installer_script
         script=installer_script(["app.ico","PoE2BuildManager.exe"])
         self.assertIn("PrivilegesRequired=lowest",script)
-        self.assertIn("AppVersion=2.0",script)
-        self.assertIn("OutputBaseFilename=PoE2BuildManager-Setup-2.0",script)
+        self.assertIn("AppVersion=2.1",script)
+        self.assertIn("OutputBaseFilename=PoE2BuildManager-Setup-2.1",script)
         with self.assertRaises(ValueError):installer_script(["../bad"])
 
 # Only add the seven new tests, not inherited tests.
 for _name in dir(ManagerTests):
     if _name.startswith("test_"):setattr(FinalVersionTests,_name,None)
+
+class GrimforgeUITests(unittest.TestCase):
+    def test_library_layout_and_quick_guide(self):
+        import tkinter as tk
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        try:
+            probe=tk.Tk()
+        except tk.TclError:self.skipTest("Desktop display unavailable")
+        else:probe.destroy()
+        loader=SourceFileLoader("grimforge_test_ui",str(Path(__file__).with_name("app.pyw")))
+        mod=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))
+        loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp).resolve()
+            m=Manager(path/"data")
+            with patch.object(mod,"Manager",return_value=m),patch.object(mod.App,"start_update_check"),patch.object(mod.App,"start_cleanup"):
+                app=mod.App()
+                try:
+                    app.update_idletasks()
+                    self.assertTrue(app.welcome.winfo_ismapped())
+                    group=m.add_group("Mercenario de granadas")
+                    src=path/"Act 1.build";src.write_text(json.dumps({"name":"Act 1","version":1,"skills":[{"id":"SkillGemGrenade"}]}),encoding="utf-8")
+                    m.import_files(group,[src])
+                    app.select_group(group);app.update_idletasks()
+                    self.assertTrue(app.work.winfo_ismapped())
+                    self.assertEqual(app.all_names,["Act 1.build"])
+                    app.toggle_card("Act 1.build")
+                    self.assertEqual(app.selected(),["Act 1.build"])
+                    app.set_view("list");self.assertEqual(app.selected(),["Act 1.build"])
+                    app.set_view("cards");self.assertEqual(app.selected(),["Act 1.build"])
+                    app.toggle_sidebar();self.assertFalse(app.sidebar_visible)
+                    app.show_library();self.assertTrue(app.sidebar_visible)
+                    app.change_language(1);app.update_idletasks()
+                    self.assertEqual(app.heading.cget("text"),group)
+                    # Open the real tutorial without an interactive wait.
+                    captured=[]
+                    def open_test(dlg,parent):
+                        app.center_modal(dlg,parent);dlg.update_idletasks();captured.append(dlg)
+                    with patch.object(app,"wait_modal",side_effect=open_test):
+                        app.quick_guide()
+                    dlg=captured[0]
+                    def descendants(w):
+                        return [child for child in w.winfo_children()]+[q for child in w.winfo_children() for q in descendants(child)]
+                    widgets=descendants(dlg)
+                    nxt=next(w for w in widgets if isinstance(w,tk.Button) and w.cget("text")=="Next ›")
+                    nxt.invoke();dlg.update_idletasks()
+                    self.assertTrue(any(isinstance(w,tk.Label) and "Import a guide" in w.cget("text") for w in descendants(dlg)))
+                    dlg.destroy()
+                finally:app.destroy()
 
 if __name__=="__main__":unittest.main()

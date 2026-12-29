@@ -229,7 +229,7 @@ def download_guide_file(url):
     public_url(url)
     limit=MAX_FILE if name.lower().endswith(".build") else MAX_TOTAL
     opener=urllib.request.build_opener(PublicRedirect())
-    req=urllib.request.Request(url,headers={"User-Agent":"PoE2BuildManager/2.0","Accept":"application/octet-stream, application/json, application/zip"})
+    req=urllib.request.Request(url,headers={"User-Agent":"PoE2BuildManager/2.1","Accept":"application/octet-stream, application/json, application/zip"})
     with opener.open(req,timeout=25) as response:
         length=response.headers.get("Content-Length")
         if length and length.isdigit() and int(length)>limit:raise ValueError("Download too large.")
@@ -1421,7 +1421,7 @@ def visual_update(target,revision,pid,language,theme,ready):
     Path(ready).write_text("ready",encoding="ascii")
     threading.Thread(target=worker,daemon=True).start();root.after(100,poll);root.mainloop()
 
-APP_VERSION="2.0"
+APP_VERSION="2.1"
 def find_iscc():
     found=shutil.which("ISCC.exe") or shutil.which("iscc")
     if found:return found

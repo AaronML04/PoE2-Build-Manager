@@ -1,4 +1,11 @@
-# PoE II Build Manager · 2.0
+# PoE II Build Manager · 2.1
+
+## V2.1 — Grimforge
+
+- Nueva interfaz de fantasía oscura: tonos carbón y bronce, ilustración original integrada sin descargas, navegación lateral, biblioteca independiente, portada y acciones principales visibles.
+- Variantes en tarjetas horizontales y lista, panel de progreso adaptativo (se oculta al reducir la ventana), estado real de activación y avisos de formato visibles.
+- Guía rápida integrada en Herramientas, en la navegación y en la biblioteca vacía: siete tutoriales breves en español e inglés, con navegación y accesos a las funciones.
+- Se mantienen los datos, formatos de perfil, preferencias, integraciones y actualizador de V2.0. No se incluyen builds de ejemplo en la biblioteca del usuario.
 
 ## Versión 2.0 — Biblioteca y asistente de juego
 

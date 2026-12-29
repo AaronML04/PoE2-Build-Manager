@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [develop]
-    paths: ['.github/workflows/windows-installer.yml', 'test_manager.py']
+    paths: ['.github/workflows/windows-installer.yml', 'test_manager.py', 'app.pyw', 'manager.py']
 permissions:
   contents: read
 jobs:
@@ -29,6 +29,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: PoE2BuildManager-Setup-2.0
-          path: release/PoE2BuildManager-Setup-2.0.exe
+          name: PoE2BuildManager-Setup-2.1
+          path: release/PoE2BuildManager-Setup-2.1.exe
           if-no-files-found: error
