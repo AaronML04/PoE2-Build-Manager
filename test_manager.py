@@ -751,13 +751,18 @@ class GrimforgeUITests(unittest.TestCase):
             with patch.object(mod,"Manager",return_value=m),patch.object(mod.App,"start_update_check"),patch.object(mod.App,"start_cleanup"):
                 app=mod.App()
                 try:
-                    app.update_idletasks()
-                    self.assertTrue(app.welcome.winfo_ismapped())
+                    # Windows CI can create a Tk window without mapping it to an interactive desktop.
+                    # Check the real geometry manager and process all GUI events.
+                    callback_errors=[]
+                    app.report_callback_exception=lambda exc,value,tb:callback_errors.append(str(value))
+                    app.update()
+                    self.assertEqual(app.welcome.winfo_manager(),"pack")
                     group=m.add_group("Mercenario de granadas")
                     src=path/"Act 1.build";src.write_text(json.dumps({"name":"Act 1","version":1,"skills":[{"id":"SkillGemGrenade"}]}),encoding="utf-8")
                     m.import_files(group,[src])
-                    app.select_group(group);app.update_idletasks()
-                    self.assertTrue(app.work.winfo_ismapped())
+                    app.select_group(group);app.update()
+                    self.assertEqual(app.work.winfo_manager(),"pack")
+                    self.assertFalse(app.welcome.winfo_manager())
                     self.assertEqual(app.all_names,["Act 1.build"])
                     app.toggle_card("Act 1.build")
                     self.assertEqual(app.selected(),["Act 1.build"])
@@ -765,8 +770,9 @@ class GrimforgeUITests(unittest.TestCase):
                     app.set_view("cards");self.assertEqual(app.selected(),["Act 1.build"])
                     app.toggle_sidebar();self.assertFalse(app.sidebar_visible)
                     app.show_library();self.assertTrue(app.sidebar_visible)
-                    app.change_language(1);app.update_idletasks()
-                    self.assertEqual(app.heading.cget("text"),group)
+                    app.change_language(1);app.update()
+                    self.assertEqual(app.hero_title_full,group)
+                    self.assertTrue(app.heading.cget("text"))
                     # Open the real tutorial without an interactive wait.
                     captured=[]
                     def open_test(dlg,parent):
@@ -781,6 +787,7 @@ class GrimforgeUITests(unittest.TestCase):
                     nxt.invoke();dlg.update_idletasks()
                     self.assertTrue(any(isinstance(w,tk.Label) and "Import a guide" in w.cget("text") for w in descendants(dlg)))
                     dlg.destroy()
+                    self.assertFalse(callback_errors,callback_errors)
                 finally:app.destroy()
 
 if __name__=="__main__":unittest.main()
