@@ -1,13 +1,19 @@
 """Filesystem layer for PoE II Build Manager."""
 from pathlib import Path
-import hashlib, json, os, re, shutil, tempfile, time, zipfile
+import hashlib, json, os, re, tempfile, time, zipfile
+from datetime import datetime
 
 CLASSES = ["Mercenario", "Hechicera", "Guerrero", "Exploradora", "Monje", "Bruja", "Druida", "Cazadora", "Otros"]
 MAX_FILE = 25 * 1024 * 1024
 MAX_TOTAL = 150 * 1024 * 1024
 
 def fingerprint(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def linked(p):
+    return p.is_symlink() or getattr(p, "is_junction", lambda: False)()
+
 
 def clean_name(name):
     name = name.strip()
@@ -49,8 +55,15 @@ class Manager:
         self.library.mkdir(exist_ok=True)
         self.config = self.base / "config.json"
         self.state = json.loads(self.config.read_text("utf-8")) if self.config.exists() else {"game":str(default_game()),"managed":{}}
-        for group in CLASSES:
-            (self.library / group).mkdir(exist_ok=True)
+        # V1.0 used the very same folders and manifest. Do not move or recreate
+        # any existing category. Persist the schema marker for future launches.
+        if not self.config.exists() and not any(self.library.iterdir()):
+            for group in CLASSES:
+                (self.library / group).mkdir(exist_ok=True)
+        self.state["schema"] = 2
+        self.last_duplicates = []
+        self.last_activation_skipped = []
+        self.save()
     def save(self):
         atomic_write(self.config, json.dumps(self.state,ensure_ascii=False,indent=2).encode())
     @property
@@ -65,21 +78,82 @@ class Manager:
         self.state["game"] = str(path)
         self.save()
     def groups(self):
-        return sorted([p.name for p in self.library.iterdir() if p.is_dir() and not p.is_symlink()],key=str.casefold)
-    def add_group(self,name):
-        (self.library / clean_name(name)).mkdir(exist_ok=False)
+        def walk(folder, prefix=""):
+            result=[]
+            for p in sorted(folder.iterdir(),key=lambda p:p.name.casefold()):
+                if p.is_dir() and not linked(p):
+                    key=f"{prefix}/{p.name}" if prefix else p.name
+                    result.append(key)
+                    result.extend(walk(p,key))
+            return result
+        return walk(self.library)
     def group_path(self,group):
-        p = self.library / clean_name(group)
-        if not p.is_dir() or p.is_symlink():
-            raise ValueError("La categoría no existe.")
+        p=self.library
+        for part in group.split("/"):
+            p=p / clean_name(part)
+            if not p.is_dir() or linked(p):
+                raise ValueError("La categoría no existe.")
         return p
+    def add_group(self,name,parent=None):
+        name=clean_name(name)
+        folder=self.group_path(parent) if parent else self.library
+        if any(p.name.casefold()==name.casefold() for p in folder.iterdir()):
+            raise ValueError("Ya existe ese nombre.")
+        (folder/name).mkdir()
+        return f"{parent}/{name}" if parent else name
+    def _update_records(self,old,new,name=None,new_name=None):
+        for manifest in self.state.get("managed",{}).values():
+            for record in manifest.values():
+                group=record.get("group","")
+                if name is None and (group==old or group.startswith(old+"/")):
+                    record["group"]=new+group[len(old):]
+                elif name is not None and group==old and record.get("source")==name:
+                    record["group"]=new
+                    record["source"]=new_name
+        self.save()
+    def rename_group(self,group,name):
+        p=self.group_path(group)
+        name=clean_name(name)
+        if name==p.name:return group
+        if any(q.name.casefold()==name.casefold() for q in p.parent.iterdir()):
+            raise ValueError("Ya existe ese nombre. Para cambiar solo mayúsculas, usa un nombre intermedio.")
+        dest=p.with_name(name)
+        p.rename(dest)
+        new=dest.relative_to(self.library).as_posix()
+        self._update_records(group,new)
+        return new
+    def remove_group(self,group):
+        p=self.group_path(group)
+        if not any(g!=group and not g.startswith(group+"/") for g in self.groups()):
+            raise ValueError("Conserva al menos una categoría.")
+        trash=self.base/"Papelera"
+        trash.mkdir(exist_ok=True)
+        dest=self._unique(trash,p.name)
+        p.rename(dest)
+        # Active copies remain until deactivation; the original is recoverable.
+        return dest
     def builds(self,group):
-        return sorted([p for p in self.group_path(group).iterdir() if p.is_file() and not p.is_symlink() and p.suffix.lower()==".build"],key=lambda p:p.name.casefold())
+        return sorted([p for p in self.group_path(group).iterdir() if p.is_file() and not linked(p) and p.suffix.lower()==".build"],key=lambda p:p.name.casefold())
     def build(self,group,name):
-        p = self.group_path(group) / clean_name(name)
-        if p.suffix.lower() != ".build" or not p.is_file() or p.is_symlink():
+        p=self.group_path(group)/clean_name(name)
+        if p.suffix.lower()!=".build" or not p.is_file() or linked(p):
             raise ValueError("La build no existe.")
         return p
+    def move_build(self,group,name,target):
+        source=self.build(group,name)
+        folder=self.group_path(target)
+        if group==target:return source
+        digest=fingerprint(source)
+        if any(fingerprint(p)==digest for p in self.builds(target)):
+            raise ValueError("El destino ya contiene una build idéntica.")
+        dest=self._unique(folder,source.name)
+        source.rename(dest)
+        self._update_records(group,target,name,dest.name)
+        return dest
+    def library_duplicates(self,group,name):
+        digest=fingerprint(self.build(group,name))
+        return [(g,p.name) for g in self.groups() for p in self.builds(g)
+                if (g,p.name)!=(group,name) and fingerprint(p)==digest]
     def _unique(self, folder, name):
         p=folder / name
         existing={f.name.casefold() for f in folder.iterdir()}
@@ -88,16 +162,26 @@ class Manager:
             p=folder / f"{Path(name).stem} ({i}){Path(name).suffix}"
             i+=1
         return p
+    def _import_data(self,folder,name,data,known):
+        digest=hashlib.sha256(data).hexdigest()
+        if digest in known:
+            self.last_duplicates.append((name,known[digest].name))
+            return known[digest],False
+        out=self._unique(folder,clean_name(name))
+        atomic_write(out,data)
+        known[digest]=out
+        return out,True
     def import_files(self,group,files):
         folder=self.group_path(group)
+        known={fingerprint(p):p for p in self.builds(group)}
+        self.last_duplicates=[]
         imported=[]
         for file in files:
             file=Path(file)
             if file.suffix.lower()==".build":
                 if file.stat().st_size>MAX_FILE: raise ValueError("Archivo demasiado grande.")
-                out=self._unique(folder,clean_name(file.name))
-                atomic_write(out,file.read_bytes())
-                imported.append(out)
+                out,added=self._import_data(folder,clean_name(file.name),file.read_bytes(),known)
+                if added: imported.append(out)
             elif file.suffix.lower()==".zip":
                 with zipfile.ZipFile(file) as z:
                     candidates=[i for i in z.infolist() if not i.is_dir() and i.filename.lower().endswith(".build")]
@@ -105,14 +189,51 @@ class Manager:
                     if len(candidates)>500 or sum(i.file_size for i in candidates)>MAX_TOTAL or any(i.file_size>MAX_FILE for i in candidates):
                         raise ValueError("El ZIP contiene demasiados datos.")
                     for i in candidates:
-                        # Only use basename; never extract any archive paths.
                         name=clean_name(i.filename.replace("\\","/").rsplit("/",1)[-1])
-                        out=self._unique(folder,name)
-                        atomic_write(out,z.read(i))
-                        imported.append(out)
-            else:
-                raise ValueError("Solo se admiten .build y .zip.")
+                        out,added=self._import_data(folder,name,z.read(i),known)
+                        if added: imported.append(out)
+            else: raise ValueError("Solo se admiten .build y .zip.")
         return imported
+    def game_builds(self):
+        if not self.game.is_dir():return []
+        return sorted([p for p in self.game.iterdir() if p.is_file() and not linked(p) and p.suffix.lower()==".build"],key=lambda p:p.name.casefold())
+    def existing_builds(self):
+        manifest=self._manifest()
+        return [p for p in self.game_builds() if not (p.name in manifest and self._matches(p.name,manifest[p.name]))]
+    def import_existing(self,group,names,archive=False):
+        folder=self.group_path(group)
+        known={fingerprint(p):p for p in self.builds(group)}
+        allowed={p.name:p for p in self.existing_builds()}
+        self.last_duplicates=[]
+        selected=[]
+        for name in dict.fromkeys(names):
+            name=clean_name(name)
+            if name not in allowed: raise ValueError("El archivo ya no está disponible o lo gestiona la aplicación: "+name)
+            selected.append(allowed[name])
+        imported=[]; archived=[]; archive_dir=None
+        if archive and selected:
+            root=self.base/"Respaldo BuildPlanner"
+            root.mkdir(exist_ok=True)
+            archive_dir=self._unique(root,datetime.now().strftime("%Y%m%d-%H%M%S"))
+            archive_dir.mkdir()
+        for source in selected:
+            if source.stat().st_size>MAX_FILE:raise ValueError("Archivo demasiado grande: "+source.name)
+            data=source.read_bytes()
+            digest=hashlib.sha256(data).hexdigest()
+            out,added=self._import_data(folder,source.name,data,known)
+            if added:imported.append(out)
+            if archive:
+                backup=archive_dir/source.name
+                # Copy first, verify both copies, then remove only the explicitly selected original.
+                with backup.open("xb") as f:f.write(data)
+                if fingerprint(out)==digest and fingerprint(backup)==digest and not linked(source) and fingerprint(source)==digest:
+                    source.unlink()
+                    manifest=self._manifest()
+                    if source.name in manifest:
+                        del manifest[source.name];self.save()
+                    archived.append(backup)
+                else:raise ValueError("El archivo cambió durante la operación; se conserva: "+source.name)
+        return imported,archived,archive_dir
     def rename(self,group,name,new):
         p=self.build(group,name)
         new=clean_name(new)
@@ -122,6 +243,7 @@ class Manager:
             raise ValueError("Utiliza un nombre distinto, no solo cambios de mayúsculas.")
         if dest.exists() and dest!=p: raise ValueError("Ya existe esa build.")
         p.rename(dest)
+        self._update_records(group,group,name,dest.name)
         return dest
     def remove(self,group,name):
         p=self.build(group,name)
@@ -135,7 +257,7 @@ class Manager:
         return sum(1 for name,record in self._manifest().items() if self._matches(name,record))
     def _matches(self,name,record):
         p=self.game/name
-        return p.is_file() and not p.is_symlink() and fingerprint(p)==record["hash"]
+        return p.is_file() and not linked(p) and fingerprint(p)==record["hash"]
     def deactivate(self):
         manifest=self._manifest()
         preserved=[]
@@ -149,19 +271,35 @@ class Manager:
             del manifest[name]
             self.save()
         return preserved
+    def active_statuses(self,group):
+        manifest=self._manifest()
+        owned={record["hash"] for name,record in manifest.items() if self._matches(name,record)}
+        external={fingerprint(p) for p in self.existing_builds()}
+        result={}
+        for p in self.builds(group):
+            digest=fingerprint(p)
+            result[p.name]="activa" if digest in owned else "externa" if digest in external else ""
+        return result
     def activate(self,group,names):
         sources=[self.build(group,name) for name in dict.fromkeys(names)]
-        if not sources: raise ValueError("Selecciona al menos una build.")
+        if not sources:raise ValueError("Selecciona al menos una build.")
+        # Read all inputs before deactivating. A duplicate content is never copied twice.
+        pending=[(p,p.read_bytes()) for p in sources]
         self.game.mkdir(parents=True,exist_ok=True)
         preserved=self.deactivate()
         manifest=self._manifest()
-        for source in sources:
-            # A unique name avoids touching existing builds the user installed.
-            dest=self._unique(self.game,group+" - "+source.name)
-            data=source.read_bytes()
-            # Exclusive create also guards against a concurrent file writer.
-            with dest.open("xb") as f: f.write(data)
-            manifest[dest.name]={"hash":hashlib.sha256(data).hexdigest(),"group":group,"source":source.name}
+        known={fingerprint(p) for p in self.game_builds()}
+        self.last_activation_skipped=[]
+        for source,data in pending:
+            digest=hashlib.sha256(data).hexdigest()
+            if digest in known:
+                self.last_activation_skipped.append(source.name)
+                continue
+            # Flatten nested categories into safe filenames; the game only reads its root.
+            dest=self._unique(self.game,group.replace("/"," - ")+" - "+source.name)
+            with dest.open("xb") as f:f.write(data)
+            manifest[dest.name]={"hash":digest,"group":group,"source":source.name}
+            known.add(digest)
             self.save()
         return preserved
     def backup(self,destination):
