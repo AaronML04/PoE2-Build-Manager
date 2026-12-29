@@ -10,9 +10,9 @@ if not errorlevel 1 (
 if errorlevel 1 goto missing
 %PY% -m venv ".buildenv"
 if errorlevel 1 goto fail
-".buildenv\Scripts\python.exe" -m pip install pyinstaller
+".buildenv\Scripts\python.exe" -m pip install pyinstaller tkinterdnd2
 if errorlevel 1 goto fail
-".buildenv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --icon "app.ico" --add-data "app.ico;." --name PoE2BuildManager --distpath "." app.pyw
+".buildenv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all tkinterdnd2 --icon "app.ico" --add-data "app.ico;." --name PoE2BuildManager --distpath "." app.pyw
 if errorlevel 1 goto fail
 echo.
 echo EXE creado correctamente: PoE2BuildManager.exe

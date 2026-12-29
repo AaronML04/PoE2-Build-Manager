@@ -1,8 +1,18 @@
-# PoE II Build Manager · 1.1.2
+# PoE II Build Manager · 1.2
 
 Gestor de escritorio independiente para organizar y activar archivos `.build` de Path of Exile 2.
 
-## Novedades de la versión 1.1.2
+## Novedades visuales 1.2
+
+- Diseño negro y dorado, iconos originales integrados que se eligen según el nombre de la build, biblioteca lateral plegable.
+- Vista de tarjetas y lista, con selección de varios archivos. En tarjetas, pulsa cada una para marcarla; en lista, usa Ctrl o Mayús.
+- Busca builds y archivos por nombre, sin distinguir acentos ni mayúsculas. Filtra por favoritos o estado activo, externo e inactivo.
+- Marca una build con la estrella: los favoritos se conservan al reiniciar y al renombrar. La vista y el idioma (Español/English) también se guardan.
+- Activar build activa todos los archivos de la build elegida, incluso si hay un filtro visual; Activar selección actúa solo sobre los seleccionados.
+- Arrastra archivos .build y ZIP sobre la zona de archivos. Se importan en la build seleccionada, sin activación automática. Para ejecutar desde código fuente con esta función, instala `python -m pip install tkinterdnd2`. El script Crear_EXE instala y empaqueta esa dependencia. Si no está disponible, los botones de importación siguen funcionando.
+- El idioma se aplica a la interfaz y los diálogos principales; algunos errores técnicos del sistema pueden aparecer en castellano.
+
+## Funciones anteriores
 
 - Biblioteca vacía al instalar; un botón Crear build y nombres personalizados.
 - Renombrado y eliminación de builds, conservando las subcarpetas de instalaciones anteriores.

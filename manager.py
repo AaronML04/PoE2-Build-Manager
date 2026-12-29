@@ -1,6 +1,6 @@
 """Filesystem layer for PoE II Build Manager."""
 from pathlib import Path
-import hashlib, json, os, re, shutil, tempfile, time, zipfile
+import hashlib, json, os, re, shutil, tempfile, time, zipfile, unicodedata
 from datetime import datetime
 
 CLASSES = ["Mercenario", "Hechicera", "Guerrero", "Exploradora", "Monje", "Bruja", "Druida", "Cazadora", "Otros"]
@@ -14,6 +14,15 @@ def fingerprint(path):
 def linked(p):
     return p.is_symlink() or getattr(p, "is_junction", lambda: False)()
 
+
+def search_key(text):
+    return "".join(c for c in unicodedata.normalize("NFKD",text.casefold()) if not unicodedata.combining(c))
+
+def filter_files(names,statuses,query="",status="all"):
+    if status not in {"all","activa","externa","inactive"}:raise ValueError("Invalid status")
+    needle=search_key(query.strip())
+    return [name for name in names if needle in search_key(name) and
+            (status=="all" or (status=="inactive" and not statuses.get(name)) or status==statuses.get(name))]
 
 def clean_name(name):
     name = name.strip()
@@ -90,6 +99,31 @@ class Manager:
                     result.extend(walk(p,key))
             return result
         return walk(self.library)
+    def favorites(self):
+        return set(self.state.get("favorites",[])) & set(self.groups())
+    def toggle_favorite(self,group):
+        self.group_path(group)
+        favorites=self.favorites()
+        if group in favorites:favorites.remove(group)
+        else:favorites.add(group)
+        self.state["favorites"]=sorted(favorites,key=str.casefold)
+        self.save()
+        return group in favorites
+    def preference(self,key,default):
+        return self.state.get("preferences",{}).get(key,default)
+    def set_preference(self,key,value):
+        self.state.setdefault("preferences",{})[key]=value
+        self.save()
+    def filtered_groups(self,query="",favorites_only=False):
+        groups=self.groups()
+        favorites=self.favorites() if favorites_only else set()
+        q=search_key(query.strip())
+        matched={g for g in groups if q in search_key(g) and (not favorites_only or g in favorites)}
+        visible=set(matched)
+        for group in matched:
+            parts=group.split("/")
+            visible.update("/".join(parts[:i]) for i in range(1,len(parts)))
+        return [g for g in groups if g in visible]
     def group_path(self,group):
         p=self.library
         for part in group.split("/"):
@@ -123,6 +157,8 @@ class Manager:
         dest=p.with_name(name)
         p.rename(dest)
         new=dest.relative_to(self.library).as_posix()
+        favorites=self.state.get("favorites",[])
+        self.state["favorites"]=[new+g[len(group):] if g==group or g.startswith(group+"/") else g for g in favorites]
         self._update_records(group,new)
         return new
     def remove_group(self,group):
@@ -131,6 +167,8 @@ class Manager:
         trash.mkdir(exist_ok=True)
         dest=self._unique(trash,p.name)
         p.rename(dest)
+        self.state["favorites"]=[g for g in self.state.get("favorites",[]) if g!=group and not g.startswith(group+"/")]
+        self.save()
         # Active copies remain until deactivation; the original is recoverable.
         return dest
     def builds(self,group):
@@ -332,6 +370,8 @@ class Manager:
         # Move the library without discarding it. Remains recoverable even if a game file is locked.
         self.library.rename(backup/"Biblioteca")
         self.library.mkdir()
+        self.state["favorites"]=[]
+        self.save()
         removed=[]
         for source,dest,digest in verified:
             if not linked(source) and source.is_file() and fingerprint(source)==digest and fingerprint(dest)==digest:

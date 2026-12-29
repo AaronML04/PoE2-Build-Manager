@@ -1,6 +1,6 @@
 import unittest, tempfile, zipfile
 from pathlib import Path
-from manager import Manager
+from manager import Manager, filter_files
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
@@ -224,6 +224,46 @@ class ManagerTests(unittest.TestCase):
         self.m.state["game"]=str(self.root)
         with self.assertRaises(ValueError):self.m.reset_library(True)
         self.assertIn("Mercenario",self.m.groups())
+
+    def test_favorites_persist_and_follow_group_rename(self):
+        nested=self.m.add_group("Granadas","Mercenario")
+        self.assertTrue(self.m.toggle_favorite(nested))
+        self.assertTrue(self.m.toggle_favorite("Bruja"))
+        self.assertEqual(Manager(self.m.base).favorites(),{nested,"Bruja"})
+        self.m.rename_group("Mercenario","Aaron")
+        self.assertEqual(self.m.favorites(),{"Aaron/Granadas","Bruja"})
+        self.m.remove_group("Aaron")
+        self.assertEqual(self.m.favorites(),{"Bruja"})
+        self.assertFalse(self.m.toggle_favorite("Bruja"))
+        self.assertEqual(self.m.favorites(),set())
+    def test_search_builds_case_and_accent_insensitive(self):
+        child=self.m.add_group("Explosión","Mercenario")
+        leaf=self.m.add_group("Campaña",child)
+        self.m.toggle_favorite(leaf)
+        self.assertEqual(self.m.filtered_groups("CAMPANA"),["Mercenario",child,leaf])
+        self.assertEqual(self.m.filtered_groups("",True),["Mercenario",child,leaf])
+        self.assertEqual(self.m.filtered_groups("Bruja",True),[])
+    def test_file_filters(self):
+        names=["Acto 1.build","Explosión.build","Endgame.build"]
+        statuses={names[0]:"activa",names[1]:"externa",names[2]:""}
+        self.assertEqual(filter_files(names,statuses,"explosion"),[names[1]])
+        self.assertEqual(filter_files(names,statuses,"","activa"),[names[0]])
+        self.assertEqual(filter_files(names,statuses,"","externa"),[names[1]])
+        self.assertEqual(filter_files(names,statuses,"","inactive"),[names[2]])
+        self.assertEqual(filter_files(names,statuses,"", "all"),names)
+    def test_preferences_persist(self):
+        self.m.set_preference("language","en")
+        self.m.set_preference("view","list")
+        restarted=Manager(self.m.base)
+        self.assertEqual(restarted.preference("language","es"),"en")
+        self.assertEqual(restarted.preference("view","cards"),"list")
+    def test_reset_clears_favorites_not_preferences(self):
+        self.m.toggle_favorite("Mercenario")
+        self.m.set_preference("language","en")
+        self.m.reset_library()
+        self.assertEqual(self.m.favorites(),set())
+        self.assertEqual(self.m.state["favorites"],[])
+        self.assertEqual(self.m.preference("language","es"),"en")
     def test_invalid_nested_path(self):
         with self.assertRaises(ValueError):self.m.group_path("Mercenario/../Bruja")
         with self.assertRaises(ValueError):self.m.add_group("x","Mercenario/../Bruja")

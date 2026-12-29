@@ -1,4 +1,4 @@
-# PoE II Build Manager · 1.1.2
+# PoE II Build Manager · 1.2
 
 Gestor de escritorio independiente para las guías locales de Path of Exile 2. No modifica el juego ni necesita acceso a tu cuenta.
 
@@ -20,7 +20,17 @@ Ejecuta `Crear_EXE.cmd` en Windows. Requiere Python e Internet la primera vez pa
 
 `Restablecer.cmd` vacía la biblioteca tras confirmar y guarda un respaldo recuperable en `%LOCALAPPDATA%\PoE2BuildManager\Restablecimientos`. También permite respaldar y retirar todos los .build externos de la carpeta BuildPlanner configurada. No modifica otro tipo de archivos ni la instalación de PoE 2. Cierra el gestor y el juego antes.
 
-## Novedades V1.1.2 y actualización
+## Novedades visuales 1.2
+
+- Diseño negro y dorado, iconos originales integrados que se eligen según el nombre de la build, biblioteca lateral plegable.
+- Vista de tarjetas y lista, con selección de varios archivos. En tarjetas, pulsa cada una para marcarla; en lista, usa Ctrl o Mayús.
+- Busca builds y archivos por nombre, sin distinguir acentos ni mayúsculas. Filtra por favoritos o estado activo, externo e inactivo.
+- Marca una build con la estrella: los favoritos se conservan al reiniciar y al renombrar. La vista y el idioma (Español/English) también se guardan.
+- Activar build activa todos los archivos de la build elegida, incluso si hay un filtro visual; Activar selección actúa solo sobre los seleccionados.
+- Arrastra archivos .build y ZIP sobre la zona de archivos. Se importan en la build seleccionada, sin activación automática. Para ejecutar desde código fuente con esta función, instala `python -m pip install tkinterdnd2`. El script Crear_EXE instala y empaqueta esa dependencia. Si no está disponible, los botones de importación siguen funcionando.
+- El idioma se aplica a la interfaz y los diálogos principales; algunos errores técnicos del sistema pueden aparecer en castellano.
+
+## Compatibilidad y actualización
 
 Cierra la versión 1.0. Descarga el código desde la rama develop de GitHub, extrae el ZIP en una carpeta nueva y prueba con `python app.pyw`. Si funciona, genera un EXE nuevo con `Crear_EXE.cmd`. La aplicación reutiliza la misma biblioteca y configuración. La actualización quita solo las categorías predeterminadas vacías de versiones anteriores. Las builds con datos, las categorías personalizadas y las subcarpetas existentes se conservan. Una instalación nueva empieza vacía.
 
@@ -55,4 +65,4 @@ El icono original dorado y negro está incluido como `app.ico` y se aplica a la 
 `manager.py`: biblioteca, importación, copias, protección de archivos y persistencia.
 `test_manager.py`: pruebas automatizadas. Desde la carpeta, ejecuta `python -m unittest -v`.
 
-Versión 1.1.2 de desarrollo: lógica verificada mediante 26 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
+Versión 1.2 de desarrollo: lógica verificada mediante 31 pruebas automatizadas; la interfaz y el empaquetado EXE requieren verificación en Windows.
