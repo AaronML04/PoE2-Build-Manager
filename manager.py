@@ -917,6 +917,7 @@ UPDATE_REF = "refs/heads/develop"
 UPDATE_FILES = ("app.pyw","manager.py","test_manager.py","app.ico","Abrir.cmd",
                 "Crear_EXE.cmd","Actualizar.cmd","Restablecer.cmd","reset_data.py",
                 "README.md","LEEME.md","PoE2BuildManager.exe")
+NOTICE_FILES = ("LICENSE","THIRD_PARTY_NOTICES.txt")
 
 def artifact_tree_size(path):
     """Skip a tree entirely if it contains links, junctions or build data."""
@@ -1041,7 +1042,8 @@ def install_update_files(stage,target,revision):
     if not target.is_dir() or linked(target):raise ValueError("Invalid installation folder.")
     if not all((stage/name).is_file() and not linked(stage/name) for name in UPDATE_FILES):
         raise ValueError("Incomplete staged application.")
-    names=(*UPDATE_FILES,".installed-revision")
+    files=(*UPDATE_FILES,*(n for n in NOTICE_FILES if (stage/n).is_file() and not linked(stage/n)))
+    names=(*files,".installed-revision")
     for name in names:
         dest=target/name
         if linked(dest) or (dest.exists() and not dest.is_file()):
@@ -1050,7 +1052,7 @@ def install_update_files(stage,target,revision):
     new=work/"new";old=work/"old";new.mkdir();old.mkdir()
     changed=[]
     try:
-        for name in UPDATE_FILES:shutil.copy2(stage/name,new/name)
+        for name in files:shutil.copy2(stage/name,new/name)
         (new/".installed-revision").write_text(revision.lower()+"\n",encoding="ascii")
         for name in names:
             if (target/name).exists():shutil.copy2(target/name,old/name)
@@ -1133,7 +1135,7 @@ def uninstall_app(target,base,temp_root=None):
             candidates.append((copy,digest))
     # Validate all whitelisted installation destinations first: never follow a
     # linked file or silently delete a directory that happens to have its name.
-    for name in (*UPDATE_FILES,".installed-revision"):
+    for name in (*UPDATE_FILES,*NOTICE_FILES,".installed-revision"):
         p=target/name
         if linked(p) or (p.exists() and not p.is_file()):
             raise ValueError("Unsafe application file: "+str(p))
@@ -1168,7 +1170,7 @@ def uninstall_app(target,base,temp_root=None):
     except OSError as exc:errors.append(str(exc))
     # Explicit uninstallation also discards identifiable old update rollback
     # directories; unknown or mixed-content folders remain untouched.
-    allowed=set(UPDATE_FILES)|{".installed-revision"}
+    allowed=set(UPDATE_FILES)|set(NOTICE_FILES)|{".installed-revision"}
     for recovery in target.glob(".poe-update-*"):
         try:
             if linked(recovery) or not recovery.is_dir() or not _uninstall_tree_safe(recovery):continue
@@ -1179,7 +1181,7 @@ def uninstall_app(target,base,temp_root=None):
         except OSError as exc:errors.append(str(exc))
     # If data could not be removed, leave source/scripts for a manual recovery.
     if not base.exists():
-        for name in (*UPDATE_FILES,".installed-revision"):
+        for name in (*UPDATE_FILES,*NOTICE_FILES,".installed-revision"):
             p=target/name
             if p==exe or not p.exists():continue
             try:_unlink_retry(p);removed.append(str(p))
@@ -1452,7 +1454,7 @@ def find_iscc():
 def installer_script(files,version=APP_VERSION):
     """Inno Setup per-user wizard, app-only native uninstall, no admin."""
     if not re.fullmatch(r"\d+(?:\.\d+){1,2}",version):raise ValueError("Invalid installer version.")
-    allowed=set(UPDATE_FILES)|{".installed-revision",".installed-by-setup"}
+    allowed=set(UPDATE_FILES)|set(NOTICE_FILES)|{".installed-revision",".installed-by-setup"}
     if any(n not in allowed for n in files):raise ValueError("Unexpected installer file.")
     header=fr'''[Setup]
 AppId=PoE2BuildManager.AaronML04
@@ -1496,7 +1498,7 @@ def build_installer(target,output,compiler=None,log=None):
     if not all((target/n).is_file() and not linked(target/n) for n in UPDATE_FILES):raise ValueError("No se encontró la instalación completa.")
     output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="PoE2Installer-") as tmp:
-        stage=Path(tmp);files=list(UPDATE_FILES)
+        stage=Path(tmp);files=list(UPDATE_FILES)+[n for n in NOTICE_FILES if (target/n).is_file() and not linked(target/n)]
         for n in files:shutil.copy2(target/n,stage/n)
         revision=installed_revision(target)
         if revision:

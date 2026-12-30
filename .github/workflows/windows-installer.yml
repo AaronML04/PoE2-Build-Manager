@@ -2,8 +2,8 @@ name: Windows installer
 on:
   workflow_dispatch:
   push:
-    branches: [develop]
-    paths: ['.github/workflows/windows-installer.yml', 'test_manager.py', 'app.pyw', 'manager.py']
+    branches: [develop, main]
+    paths: ['.github/workflows/windows-installer.yml', 'test_manager.py', 'app.pyw', 'manager.py', 'collect_licenses.py', 'LICENSE', 'README.md', 'LEEME.md', 'app.ico', '*.cmd']
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,8 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest -q
       - run: python -m pip install pyinstaller tkinterdnd2
-      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all tkinterdnd2 --icon app.ico --add-data "app.ico;." --name PoE2BuildManager --distpath "." app.pyw
+      - run: python collect_licenses.py
+      - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-all tkinterdnd2 --icon app.ico --add-data "app.ico;." --add-data "LICENSE;." --add-data "THIRD_PARTY_NOTICES.txt;." --name PoE2BuildManager --distpath "." app.pyw
       - shell: pwsh
         run: |
           git rev-parse HEAD | Set-Content -Encoding ascii .installed-revision
@@ -32,3 +33,30 @@ jobs:
           name: PoE2BuildManager-Setup-2.2
           path: release/PoE2BuildManager-Setup-2.2.exe
           if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PoE2BuildManager-Setup-2.2
+          path: release
+      - name: Publish stable Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum PoE2BuildManager-Setup-2.2.exe > PoE2BuildManager-Setup-2.2.exe.sha256
+          if gh release view v2.2 --json url >/dev/null 2>&1; then
+            echo "Release already exists; not overwriting published files."
+            gh release view v2.2 --json url,tagName,isDraft,assets
+            exit 0
+          fi
+          gh release create v2.2 PoE2BuildManager-Setup-2.2.exe PoE2BuildManager-Setup-2.2.exe.sha256 --target "$GITHUB_SHA" --title "PoE II Build Manager v2.2" --latest --notes "Windows installer for the simplified build library: import, switch and organise builds, save guide links, and manage settings. Free and open source under MIT. Download the EXE from Assets; the SHA-256 file verifies the download."
+          gh release view v2.2 --json url,tagName,isDraft,assets
