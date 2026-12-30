@@ -19,6 +19,18 @@ You do not need Python or Git to use the installer. The installer is not digital
 
 [View all releases](https://github.com/AaronML04/PoE2-Build-Manager/releases)
 
+### First launch and antivirus warnings
+
+Because the installer is new and unsigned, Microsoft Defender SmartScreen may show a low-reputation download warning. This is not the same as a malware detection. Always download from this repository's [official Releases](https://github.com/AaronML04/PoE2-Build-Manager/releases) and verify the installer against the accompanying SHA-256 checksum.
+
+The first launch may take longer while antivirus software scans the executable and the bundled Python files extracted by PyInstaller. In some cases, this may be associated with the error `Failed to start embedded python interpreter!`. If this happens:
+
+1. Wait for the antivirus scan to finish, then try opening the application again.
+2. If the error persists, check your antivirus protection history and verify the installer checksum. Do not ignore a malware detection or disable security protections.
+3. If you still cannot launch the app, [report an issue](https://github.com/AaronML04/PoE2-Build-Manager/issues) with your Windows version, antivirus name and exact error message, without sharing personal information.
+
+Python does not need to be installed separately to launch the installed application.
+
 ## How it works
 
 1. **Create a build:** create a group named after your guide.
