@@ -229,7 +229,7 @@ def download_guide_file(url):
     public_url(url)
     limit=MAX_FILE if name.lower().endswith(".build") else MAX_TOTAL
     opener=urllib.request.build_opener(PublicRedirect())
-    req=urllib.request.Request(url,headers={"User-Agent":"PoE2BuildManager/2.1","Accept":"application/octet-stream, application/json, application/zip"})
+    req=urllib.request.Request(url,headers={"User-Agent":"PoE2BuildManager/2.2","Accept":"application/octet-stream, application/json, application/zip"})
     with opener.open(req,timeout=25) as response:
         length=response.headers.get("Content-Length")
         if length and length.isdigit() and int(length)>limit:raise ValueError("Download too large.")
@@ -377,6 +377,17 @@ class Manager:
                 "tags":list(raw.get("tags",[])), "icon":raw.get("icon","auto"),
                 "progress":[s for s in PROGRESS_STAGES if s in raw.get("progress",[])],
                 "cover":raw.get("cover","")}
+
+    def set_guide(self,group,guide):
+        """Edit only the guide URL; keep metadata from older versions intact."""
+        self.group_path(group)
+        if not isinstance(guide,str):raise ValueError("Enlace no válido / Invalid link.")
+        value=safe_guide_url(guide)
+        if guide.strip() and not value:
+            raise ValueError("Usa una URL http:// o https:// válida / Use a valid web URL.")
+        self.state.setdefault("build_metadata",{}).setdefault(group,{})["guide"]=value
+        self.save()
+        return value
 
     def save_profile(self,group,notes="",guide="",tags=(),icon="auto",progress=(),cover=None):
         self.group_path(group)
@@ -615,6 +626,12 @@ class Manager:
     def _manifest(self):
         key=str(self.game.resolve())
         return self.state.setdefault("managed",{}).setdefault(key,{})
+    def managed_groups(self):
+        """Groups with at least one unchanged managed copy in the current game folder."""
+        existing=set(self.groups())
+        return {r.get("group") for name,r in self._manifest().items()
+                if r.get("group") in existing and self._matches(name,r)}
+
     def active_count(self):
         return sum(1 for name,record in self._manifest().items() if self._matches(name,record))
     def _matches(self,name,record):
@@ -1421,7 +1438,7 @@ def visual_update(target,revision,pid,language,theme,ready):
     Path(ready).write_text("ready",encoding="ascii")
     threading.Thread(target=worker,daemon=True).start();root.after(100,poll);root.mainloop()
 
-APP_VERSION="2.1"
+APP_VERSION="2.2"
 def find_iscc():
     found=shutil.which("ISCC.exe") or shutil.which("iscc")
     if found:return found

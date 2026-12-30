@@ -725,70 +725,99 @@ class FinalVersionTests(ManagerTests):
         from manager import installer_script
         script=installer_script(["app.ico","PoE2BuildManager.exe"])
         self.assertIn("PrivilegesRequired=lowest",script)
-        self.assertIn("AppVersion=2.1",script)
-        self.assertIn("OutputBaseFilename=PoE2BuildManager-Setup-2.1",script)
+        self.assertIn("AppVersion=2.2",script)
+        self.assertIn("OutputBaseFilename=PoE2BuildManager-Setup-2.2",script)
         with self.assertRaises(ValueError):installer_script(["../bad"])
 
 # Only add the seven new tests, not inherited tests.
 for _name in dir(ManagerTests):
     if _name.startswith("test_"):setattr(FinalVersionTests,_name,None)
 
-class GrimforgeUITests(unittest.TestCase):
+class SimplifiedLibraryTests(unittest.TestCase):
+    def test_edit_guide_preserves_previous_metadata_and_rejects_bad_urls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            m=Manager(Path(temp).resolve()/"data")
+            group=m.add_group("Mercenario")
+            m.save_profile(group,notes="old notes",guide="https://example.com/old",tags=["test"],progress=["act1"])
+            before=m.profile(group)
+            self.assertEqual(m.set_guide(group," https://mobalytics.gg/poe-2/builds/example "),"https://mobalytics.gg/poe-2/builds/example")
+            m=Manager(m.base)
+            after=m.profile(group)
+            self.assertEqual(after,{**before,"guide":"https://mobalytics.gg/poe-2/builds/example"})
+            for bad in ("file:///C:/test","javascript:alert(1)","https://user:pass@example.com"):
+                with self.assertRaises(ValueError):m.set_guide(group,bad)
+                self.assertEqual(m.profile(group),after)
+            m.set_guide(group,"")
+            self.assertEqual(m.profile(group),{**before,"guide":""})
+
+    def test_managed_groups_follow_switch_and_keep_external(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            m=Manager(root/"data");a=m.add_group("A");b=m.add_group("B")
+            game=root/"BuildPlanner";game.mkdir();m.set_game(game)
+            paths=[]
+            for n in ("Act 1","Act 2","Endgame"):
+                p=root/(n+".build");p.write_bytes(n.encode());paths.append(p)
+            m.import_files(a,paths[:2]);m.import_files(b,paths[2:])
+            foreign=game/"external.build";foreign.write_bytes(b"external")
+            m.activate(a,[p.name for p in paths[:2]])
+            self.assertEqual(m.managed_groups(),{a});self.assertEqual(m.active_count(),2)
+            m.activate(b,[paths[2].name])
+            self.assertEqual(m.managed_groups(),{b});self.assertEqual(m.active_count(),1)
+            self.assertEqual(foreign.read_bytes(),b"external")
+            self.assertEqual(len(m.builds(a)),2)
+            m.deactivate();self.assertEqual(m.managed_groups(),set())
+            self.assertEqual(list(game.iterdir()),[foreign])
+
+class SimpleUITests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS")=="true" or os.environ.get("POE2_UI_TEST")=="1","UI smoke test reserved for CI or explicit opt-in")
-    def test_library_layout_and_quick_guide(self):
+    def test_library_selection_links_and_switch(self):
         import tkinter as tk
         import importlib.util
         from importlib.machinery import SourceFileLoader
-        try:
-            probe=tk.Tk()
+        try:probe=tk.Tk()
         except tk.TclError:self.skipTest("Desktop display unavailable")
         else:probe.destroy()
-        loader=SourceFileLoader("grimforge_test_ui",str(Path(__file__).with_name("app.pyw")))
-        mod=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader))
-        loader.exec_module(mod)
+        loader=SourceFileLoader("simple_test_ui",str(Path(__file__).with_name("app.pyw")))
+        mod=importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name,loader));loader.exec_module(mod)
         with tempfile.TemporaryDirectory() as temp:
             path=Path(temp).resolve()
             m=Manager(path/"data")
+            game=path/"BuildPlanner";game.mkdir();m.set_game(game)
             with patch.object(mod,"Manager",return_value=m),patch.object(mod.App,"start_update_check"),patch.object(mod.App,"start_cleanup"):
                 app=mod.App()
                 try:
-                    # Windows CI can create a Tk window without mapping it to an interactive desktop.
-                    # Check the real geometry manager and process all GUI events.
-                    callback_errors=[]
-                    app.report_callback_exception=lambda exc,value,tb:callback_errors.append(str(value))
-                    app.update()
-                    self.assertEqual(app.welcome.winfo_manager(),"pack")
-                    group=m.add_group("Mercenario de granadas")
-                    src=path/"Act 1.build";src.write_text(json.dumps({"name":"Act 1","version":1,"skills":[{"id":"SkillGemGrenade"}]}),encoding="utf-8")
-                    m.import_files(group,[src])
+                    errors=[];app.report_callback_exception=lambda exc,value,tb:errors.append(str(value))
+                    app.update();self.assertEqual(app.welcome.winfo_manager(),"pack")
+                    group=m.add_group("Mercenario")
+                    src=path/"Act 1.build";src.write_text(json.dumps({"name":"Act 1","version":1}),encoding="utf-8")
+                    src2=path/"Act 2.build";src2.write_text(json.dumps({"name":"Act 2","version":1}),encoding="utf-8")
+                    m.import_files(group,[src,src2]);m.set_guide(group,"https://example.com/mercenary")
+                    other=m.add_group("Bruja")
+                    src3=path/"Endgame.build";src3.write_text(json.dumps({"name":"Endgame","version":1}),encoding="utf-8")
+                    m.import_files(other,[src3]);m.archive_group(other)
                     app.select_group(group);app.update()
                     self.assertEqual(app.work.winfo_manager(),"pack")
-                    self.assertFalse(app.welcome.winfo_manager())
-                    self.assertEqual(app.all_names,["Act 1.build"])
-                    app.toggle_card("Act 1.build")
-                    self.assertEqual(app.selected(),["Act 1.build"])
-                    app.set_view("list");self.assertEqual(app.selected(),["Act 1.build"])
-                    app.set_view("cards");self.assertEqual(app.selected(),["Act 1.build"])
-                    app.toggle_sidebar();self.assertFalse(app.sidebar_visible)
-                    app.show_library();self.assertTrue(app.sidebar_visible)
+                    self.assertEqual(app.all_names,["Act 1.build","Act 2.build"])
+                    self.assertTrue(app.tree.exists(other))
+                    self.assertEqual(app.open_guide_btn.cget("state"),"normal")
+                    with patch.object(mod.webbrowser,"open_new_tab",return_value=True) as browser:
+                        app.open_guide_btn.invoke()
+                        browser.assert_called_once_with("https://example.com/mercenary")
+                    app.variant_tree.selection_set("Act 2.build");app.update()
+                    self.assertEqual(app.selected(),["Act 2.build"])
+                    app.activate_selection_btn.invoke();app.update()
+                    self.assertEqual(m.active_count(),1)
+                    self.assertEqual(m.managed_groups(),{group})
+                    app.select_group(other);app.update()
+                    self.assertEqual(app.open_guide_btn.cget("state"),"disabled")
+                    app.activate_build_btn.invoke();app.update()
+                    self.assertEqual(m.managed_groups(),{other})
+                    self.assertEqual(m.active_count(),1)
                     app.change_language(1);app.update()
-                    self.assertEqual(app.hero_title_full,group)
-                    self.assertTrue(app.heading.cget("text"))
-                    # Open the real tutorial without an interactive wait.
-                    captured=[]
-                    def open_test(dlg,parent):
-                        app.center_modal(dlg,parent);dlg.update_idletasks();captured.append(dlg)
-                    with patch.object(app,"wait_modal",side_effect=open_test):
-                        app.quick_guide()
-                    dlg=captured[0]
-                    def descendants(w):
-                        return [child for child in w.winfo_children()]+[q for child in w.winfo_children() for q in descendants(child)]
-                    widgets=descendants(dlg)
-                    nxt=next(w for w in widgets if isinstance(w,tk.Button) and w.cget("text")=="Next ›")
-                    nxt.invoke();dlg.update_idletasks()
-                    self.assertTrue(any(isinstance(w,tk.Label) and "Import a guide" in w.cget("text") for w in descendants(dlg)))
-                    dlg.destroy()
-                    self.assertFalse(callback_errors,callback_errors)
+                    self.assertEqual(app.heading.cget("text"),other)
+                    self.assertFalse(errors,errors)
+                    self.assertFalse(hasattr(app,"banner"));self.assertFalse(hasattr(app,"show_assistant"))
                 finally:app.destroy()
 
 if __name__=="__main__":unittest.main()

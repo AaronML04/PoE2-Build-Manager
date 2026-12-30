@@ -29,6 +29,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: PoE2BuildManager-Setup-2.1
-          path: release/PoE2BuildManager-Setup-2.1.exe
+          name: PoE2BuildManager-Setup-2.2
+          path: release/PoE2BuildManager-Setup-2.2.exe
           if-no-files-found: error
