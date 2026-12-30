@@ -1,5 +1,7 @@
 # PoE II Build Manager
 
+[English](README.md) | **Español**
+
 Gestor gratuito y de código abierto para organizar las builds del Build Planner de **Path of Exile 2** en Windows. Importa tus guías, guarda sus variantes y cambia de build sin mover archivos manualmente.
 
 [![Descargar para Windows](https://img.shields.io/badge/DESCARGAR-WINDOWS-9a783c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/AaronML04/PoE2-Build-Manager/releases/download/v2.2/PoE2BuildManager-Setup-2.2.exe)
@@ -49,9 +51,6 @@ python -m unittest -q
 
 `Crear_EXE.cmd` genera el ejecutable. El instalador se compila con PyInstaller e Inno Setup 6 mediante GitHub Actions.
 
-## English
-
-Free, open-source Windows utility for managing Path of Exile 2 Build Planner files. Create a build, import .build files or ZIPs, and activate your chosen build or variants without manually moving files. Save a guide URL to open it in your browser. External and manually modified files are preserved. Download the Windows installer from [Releases](https://github.com/AaronML04/PoE2-Build-Manager/releases/latest).
 
 ## Licencia y créditos
 

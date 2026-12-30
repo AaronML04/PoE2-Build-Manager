@@ -1,43 +1,45 @@
 # PoE II Build Manager
 
-Gestor gratuito y de código abierto para organizar las builds del Build Planner de **Path of Exile 2** en Windows. Importa tus guías, guarda sus variantes y cambia de build sin mover archivos manualmente.
+**English** | [Español](LEEME.md)
 
-[![Descargar para Windows](https://img.shields.io/badge/DESCARGAR-WINDOWS-9a783c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/AaronML04/PoE2-Build-Manager/releases/download/v2.2/PoE2BuildManager-Setup-2.2.exe)
+Free, open-source Windows utility for organizing **Path of Exile 2** Build Planner files. Import your builds, keep their variants together, and switch between builds without manually moving files.
 
-[![Licencia MIT](https://img.shields.io/badge/Licencia-MIT-green)](LICENSE)
-[![Windows](https://img.shields.io/badge/Plataforma-Windows-blue)](https://github.com/AaronML04/PoE2-Build-Manager/releases)
+[![Download for Windows](https://img.shields.io/badge/DOWNLOAD-WINDOWS-9a783c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/AaronML04/PoE2-Build-Manager/releases/download/v2.2/PoE2BuildManager-Setup-2.2.exe)
 
-## Instalación
+[![MIT License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![Windows](https://img.shields.io/badge/Platform-Windows-blue)](https://github.com/AaronML04/PoE2-Build-Manager/releases)
 
-1. Pulsa **Descargar para Windows** para descargar el instalador directamente.
-2. Ejecuta el archivo `PoE2BuildManager-Setup-2.2.exe`.
-3. Sigue el asistente de instalación y abre la aplicación. Comprueba en **Configuración** que la carpeta BuildPlanner corresponde a tu juego.
+## Installation
 
-No necesitas instalar Python ni Git para utilizar el instalador. El instalador no dispone de firma digital de código; comprueba el origen de la descarga y el SHA-256 publicado antes de ejecutarlo.
+1. Click **Download for Windows** to download the installer directly.
+2. Run `PoE2BuildManager-Setup-2.2.exe`.
+3. Follow the setup wizard and open the application. In **Settings**, make sure the BuildPlanner folder matches your game installation.
 
-[Ver todas las versiones](https://github.com/AaronML04/PoE2-Build-Manager/releases)
+You do not need Python or Git to use the installer. The installer is not digitally code-signed; verify the download source and the published SHA-256 checksum before running it.
 
-## Cómo funciona
+[View all releases](https://github.com/AaronML04/PoE2-Build-Manager/releases)
 
-1. **Crear build:** crea un grupo con el nombre de tu guía.
-2. **Importar archivos:** selecciona un archivo `.build` o un ZIP, arrástralo a la ventana o importa archivos que ya estén en el juego con **Desde juego**.
-3. **Activar build:** coloca sus variantes en el BuildPlanner. También puedes activar una selección de variantes o desactivarlas.
+## How it works
 
-La biblioteca conserva los archivos originales, evita duplicados por contenido y respeta los archivos externos al gestor y las copias modificadas manualmente en BuildPlanner.
+1. **Create a build:** create a group named after your guide.
+2. **Import files:** select a `.build` file or ZIP, drag and drop files into the window, or import files already in the game using the in-game import option.
+3. **Activate build:** copy its variants into BuildPlanner. You can also activate only selected variants or deactivate managed copies.
 
-### Guías y configuración
+The library keeps the original files, skips duplicates by content, and preserves external files and manually modified copies in BuildPlanner.
 
-- Guarda el enlace de una guía (por ejemplo, Mobalytics) y ábrela desde la aplicación.
-- Renombra, mueve o elimina las variantes de tu biblioteca.
-- Configura la ruta de BuildPlanner, idioma y colores; crea copias de seguridad y limpia archivos temporales.
+### Guides and settings
 
-## Actualizaciones
+- Save a guide URL (for example, Mobalytics) and open it directly from the application.
+- Rename, move or delete variants in your library.
+- Configure the BuildPlanner folder, language and colors; create backups and clean temporary files.
 
-Puedes descargar una versión nueva desde **Releases**. La actualización integrada de desarrollo requiere Python, Git y acceso al repositorio. Antes de actualizar, es recomendable crear una copia de seguridad de la biblioteca.
+## Updates
 
-## Desarrollo
+Download a newer version from **Releases**. The built-in development update method requires Python, Git and access to the repository. We recommend backing up your library before updating.
 
-Requisitos: Python 3.11+ y Windows para la interfaz y el instalador.
+## Development
+
+Requirements: Python 3.11+ and Windows for the interface and installer.
 
 ```powershell
 git clone https://github.com/AaronML04/PoE2-Build-Manager.git
@@ -47,16 +49,12 @@ python app.pyw
 python -m unittest -q
 ```
 
-`Crear_EXE.cmd` genera el ejecutable. El instalador se compila con PyInstaller e Inno Setup 6 mediante GitHub Actions.
+`Crear_EXE.cmd` builds the executable. The installer is built with PyInstaller and Inno Setup 6 through GitHub Actions.
 
-## English
+## License and credits
 
-Free, open-source Windows utility for managing Path of Exile 2 Build Planner files. Create a build, import .build files or ZIPs, and activate your chosen build or variants without manually moving files. Save a guide URL to open it in your browser. External and manually modified files are preserved. Download the Windows installer from [Releases](https://github.com/AaronML04/PoE2-Build-Manager/releases/latest).
+Original code is licensed under the [MIT License](LICENSE). Copyright © 2026 **AaronML04**. Dependencies retain their respective licenses; their notices are included in the installer.
 
-## Licencia y créditos
+Independent community project, not affiliated with or endorsed by Grinding Gear Games. Path of Exile and its trademarks belong to their respective owners.
 
-Código propio bajo [licencia MIT](LICENSE). Copyright © 2026 **AaronML04**. Las dependencias mantienen sus propias licencias; sus avisos se incluyen en el instalador.
-
-Proyecto independiente de la comunidad, no afiliado ni respaldado por Grinding Gear Games. Path of Exile y sus marcas pertenecen a sus respectivos titulares.
-
-¿Has encontrado un error? [Abre una incidencia](https://github.com/AaronML04/PoE2-Build-Manager/issues).
+Found a bug? [Open an issue](https://github.com/AaronML04/PoE2-Build-Manager/issues).
