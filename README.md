@@ -39,6 +39,8 @@ Download a newer version from **Releases**. The built-in development update meth
 
 ## Development
 
+[Developer guide and architecture](docs/ARCHITECTURE.md) — source files, data model, build activation, safe testing and contribution workflow.
+
 Requirements: Python 3.11+ and Windows for the interface and installer.
 
 ```powershell

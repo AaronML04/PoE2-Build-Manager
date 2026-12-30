@@ -39,6 +39,8 @@ Puedes descargar una versión nueva desde **Releases**. La actualización integr
 
 ## Desarrollo
 
+[Guía de desarrollo y arquitectura](docs/ARQUITECTURA.md) — archivos del proyecto, modelo de datos, activación de builds, pruebas seguras y cómo contribuir.
+
 Requisitos: Python 3.11+ y Windows para la interfaz y el instalador.
 
 ```powershell
